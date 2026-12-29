@@ -66,6 +66,7 @@ public:
 	void Unbind();
 	/** @brief Invalidates shared medium shaders and history. */
 	void ClearShaderCache() override;
+	void OnSceneTransitionReset(bool) override;
 	bool IsPrepared() const { return prepared; }
 	bool IsReady() const { return ready; }
 	ID3D11ShaderResourceView* Luminance() const { return integratedLum ? integratedLum->srv.get() : nullptr; }
@@ -115,8 +116,22 @@ private:
 	std::unique_ptr<Texture3D> reflectionLum[2], reflectionTr[2];
 	uint32_t reflectionIndex = 0;
 	uint32_t reflectionFrame = UINT32_MAX;
+	uint32_t reflectionSkyFrame = UINT32_MAX;
+	uint32_t reflectionSeenFrame = UINT32_MAX;
 	DirectX::XMUINT4 reflectionFlags{};
+	RE::NiPoint3 reflectionLastEye{};
+	struct ReflectionSkySnapshot
+	{
+		float3 sunDir{};
+		float3 dirLightDir{};
+		float3 sunlightColor{};
+		float zCameraPlanet = 0.0f;
+		float lightningIntensity = 0.0f;
+	} reflectionSkySnapshot{};
+	static constexpr uint32_t kReflectionSkyInterval = 8;
+	static constexpr uint32_t kReflectionMediumInterval = 2;
 	std::unique_ptr<Texture2D> reflectionSkySH;
+	void ResetReflectionHistory();
 	winrt::com_ptr<ID3D11ComputeShader> reflectionCS, reflectionSkyCS;
 	winrt::com_ptr<ID3D11SamplerState> reflectionSampler;
 	bool reflectionShadersRequested = false;

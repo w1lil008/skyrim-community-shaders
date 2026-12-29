@@ -19,6 +19,7 @@
 #include "State.h"
 #include "Util.h"
 #include "Utils/DebugSection.h"
+#include "Features/RemoteControl/DevFlags.h"
 
 #define I18N_KEY_PREFIX "feature.view_atmosphere."
 
@@ -63,6 +64,7 @@ void ViewAtmosphere::LoadSettings(json& value)
 	settings.depthDistribution = bounded(settings.depthDistribution, defaults.depthDistribution, 1.0f, 128.0f);
 	settings.lookupJitter = bounded(settings.lookupJitter, defaults.lookupJitter, 0.0f, 1.0f);
 	lastFrame = UINT32_MAX;
+	ResetReflectionHistory();
 }
 
 void ViewAtmosphere::SaveSettings(json& value)
@@ -74,6 +76,7 @@ void ViewAtmosphere::RestoreDefaultSettings()
 {
 	settings = {};
 	lastFrame = UINT32_MAX;
+	ResetReflectionHistory();
 }
 
 std::pair<std::string, std::vector<std::string>> ViewAtmosphere::GetFeatureSummary()
@@ -90,6 +93,7 @@ void ViewAtmosphere::DrawSettings()
 	if (ImGui::Checkbox(T(TKEY("shared_volume"), "Use Shared Atmosphere and Fog Volume"), &enabled)) {
 		settings.enabled = enabled;
 		lastFrame = UINT32_MAX;
+		ResetReflectionHistory();
 	}
 	ImGui::TextWrapped("%s", T(TKEY("shared_hint"), "The shared volume requires active Physical Sky. Otherwise aerial perspective uses its LUT and volumetric fog uses separate volumes. Quality settings below also apply to standalone volumetric fog. Reflections use a separate low-resolution atmosphere and fog cache when the shared volume is enabled."));
 	ImGui::TextUnformatted(IsReady() ? T(TKEY("status_shared"), "Active: shared atmosphere and fog volume") : T(TKEY("status_separate"), "Active: separate rendering paths"));
@@ -492,6 +496,15 @@ void ViewAtmosphere::RenderReflection()
 		DX::ThrowIfFailed(globals::d3d::device->CreateSamplerState(&sampler, reflectionSampler.put()));
 		Util::SetResourceName(reflectionSampler.get(), "ViewAtmosphere::ReflectionSampler");
 	}
+	const uint32_t frameCount = globals::state->frameCount;
+	if (frameCount == reflectionSeenFrame && reflectionFrame != UINT32_MAX && reflectionSkyFrame != UINT32_MAX) {
+		ID3D11ShaderResourceView* result[] = { reflectionLum[reflectionIndex]->srv.get(), reflectionTr[reflectionIndex]->srv.get(), reflectionParameters->SRV() };
+		context->PSSetShaderResources(125, 3, result);
+		auto* tail = sky.texSkyTail->srv.get();
+		context->PSSetShaderResources(66, 1, &tail);
+		return;
+	}
+
 	// One update before all six faces; reuse the completed sky/cloud LUTs, including
 	// SkyTail. Rebuilding its 200x150x30 ray march here would dominate this small cache.
 	auto& terrain = globals::features::terrainShadows;
@@ -509,66 +522,99 @@ void ViewAtmosphere::RenderReflection()
 	reflection.grids[0].depth = { 0, distance, offset, std::log2(1.0f + distance / offset) };
 	reflection.atlas = { 32, 32, 32, 0 };
 	reflection.flags = { 1u, uint32_t(useFog), (useIBL ? 4u : 0u) | (skylighting.loaded && skylighting.texProbeArray ? 8u : 0u) | (terrainReady ? 256u : 0u) | (cloudLayer ? 512u : 0u), 1u };
-	// History smooths camera-relative point sampling; it is only valid across consecutive updates of the same inputs.
-	const uint32_t frameCount = globals::state->frameCount;
-	const bool historyValid = reflectionFrame != UINT32_MAX && frameCount - reflectionFrame <= 1u && !globals::state->ShouldResetHistory() &&
-	                          std::memcmp(&reflectionFlags, &reflection.flags, sizeof(reflection.flags)) == 0;
-	reflection.history = { historyValid ? std::clamp(settings.historyWeight, 0.0f, 0.99f) : 0.0f, 0.0f, 0.0f, 0.0f };
-	reflectionFrame = frameCount;
-	reflectionFlags = reflection.flags;
-	reflectionParameters->Update(&reflection, sizeof(reflection));
-	auto bind = [&](UINT slot, ID3D11ShaderResourceView* srv) { context->CSSetShaderResources(slot, 1, &srv); };
-	ID3D11Buffer* shared[] = { globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB() };
-	context->CSSetConstantBuffers(5, 2, shared);
-	auto* frame = *globals::game::perFrame;
-	context->CSSetConstantBuffers(12, 1, &frame);
-	auto* sampler = reflectionSampler.get();
-	context->CSSetSamplers(0, 1, &sampler);
-	bind(2, sky.texMsLut->srv.get());
-	bind(25, cloudLayer ? cloudLayer->srv.get() : nullptr);
-	bind(50, skylighting.loaded && skylighting.texProbeArray ? skylighting.texProbeArray->srv.get() : nullptr);
-	bind(60, terrainReady ? terrain.texShadowHeight->srv.get() : nullptr);
-	bind(61, sky.texTrLut->srv.get());
-	bind(62, sky.texSvLut->srv.get());
-	bind(63, sky.texApLut->srv.get());
-	bind(67, sky.texVolCubeAux ? sky.texVolCubeAux->srv.get() : nullptr);
-	bind(76, useIBL ? ibl.envIBLTexture->srv.get() : nullptr);
-	bind(77, nullptr);
-	bind(112, sky.texShadowVolume ? sky.texShadowVolume->srv.get() : nullptr);
-	bind(69, sky.texCloudShadowMean ? sky.texCloudShadowMean->srv.get() : nullptr);
-	bind(114, sky.texVolCubeTr ? sky.texVolCubeTr->srv.get() : nullptr);
-	bind(115, sky.texVolCubeLum ? sky.texVolCubeLum->srv.get() : nullptr);
-	bind(127, reflectionParameters->SRV());
-	ID3D11UnorderedAccessView* outputs[] = { reflectionSkySH->uav.get(), nullptr };
-	ID3D11UnorderedAccessView* nullOutputs[2]{};
-	bind(70, nullptr);
-	globals::profiler->BeginPass("ViewAtmosphere::ReflectionSkySH");
-	context->CSSetUnorderedAccessViews(0, 2, outputs, nullptr);
-	context->CSSetShader(reflectionSkyCS.get(), nullptr, 0);
-	context->Dispatch(1, 1, 1);
-	context->CSSetUnorderedAccessViews(0, 2, nullOutputs, nullptr);
-	globals::profiler->EndPass();
-	bind(77, reflectionSkySH->srv.get());
-	bind(70, CloudDiffuseTransport());
-	const uint32_t previous = reflectionIndex ^ 1u;
-	bind(125, reflectionLum[previous]->srv.get());
-	bind(126, reflectionTr[previous]->srv.get());
-	outputs[0] = reflectionLum[reflectionIndex]->uav.get();
-	outputs[1] = reflectionTr[reflectionIndex]->uav.get();
-	globals::profiler->BeginPass("ViewAtmosphere::ReflectionMedium");
-	context->CSSetUnorderedAccessViews(0, 2, outputs, nullptr);
-	context->CSSetShader(reflectionCS.get(), nullptr, 0);
-	context->Dispatch(16, 32, 1);
-	context->CSSetUnorderedAccessViews(0, 2, nullOutputs, nullptr);
-	globals::profiler->EndPass();
-	for (UINT slot : { 2u, 25u, 50u, 60u, 61u, 62u, 63u, 67u, 69u, 70u, 76u, 77u, 112u, 114u, 115u, 125u, 126u, 127u })
-		bind(slot, nullptr);
-	sampler = nullptr;
-	context->CSSetSamplers(0, 1, &sampler);
-	context->CSSetShader(nullptr, nullptr, 0);
+	const auto eyePosition = Util::GetEyePosition();
+	const float maxMove = 64.0f / Util::Units::GAME_UNIT_TO_M;
+	const float maxAltMove = 32.0f / Util::Units::GAME_UNIT_TO_M;
+	const bool teleported = reflectionSeenFrame == UINT32_MAX || (eyePosition - reflectionLastEye).SqrLength() > maxMove * maxMove ||
+	                        std::abs(sky.cbData.zCameraPlanet - reflectionSkySnapshot.zCameraPlanet) > maxAltMove;
+	const bool forceReset = globals::state->ShouldResetHistory() || !Util::GetTemporal() || lastFrame == UINT32_MAX ||
+	                        frameCount - reflectionSeenFrame > 1u || teleported ||
+	                        std::memcmp(&reflectionFlags, &reflection.flags, sizeof(reflection.flags)) != 0;
+	const float colorScale = std::max({ reflectionSkySnapshot.sunlightColor.x, reflectionSkySnapshot.sunlightColor.y, reflectionSkySnapshot.sunlightColor.z,
+		sky.cbData.sunlightColor.x, sky.cbData.sunlightColor.y, sky.cbData.sunlightColor.z, 1e-4f });
+	const bool skyChanged = reflectionSkyFrame == UINT32_MAX ||
+	                        sky.cbData.sunDir.Dot(reflectionSkySnapshot.sunDir) < 0.9995f ||
+	                        sky.cbData.dirLightBodyDir.Dot(reflectionSkySnapshot.dirLightDir) < 0.9995f ||
+	                        (sky.cbData.sunlightColor - reflectionSkySnapshot.sunlightColor).Length() > 0.1f * colorScale ||
+	                        sky.cbData.lightningColorIntensity.w > 0.0f || reflectionSkySnapshot.lightningIntensity > 0.0f;
+	const bool updateSky = DEV_FLAG("tmp::reflection_full_rate") || forceReset || skyChanged || (frameCount & (kReflectionSkyInterval - 1u)) == 1u ||
+	                       frameCount - reflectionSkyFrame >= kReflectionSkyInterval;
+	const bool updateMedium = DEV_FLAG("tmp::reflection_full_rate") || forceReset || reflectionFrame == UINT32_MAX || (frameCount & (kReflectionMediumInterval - 1u)) == 0u ||
+	                          frameCount - reflectionFrame >= kReflectionMediumInterval;
+	if (!updateSky)
+		globals::profiler->MarkPassSkipped("ViewAtmosphere::ReflectionSkySH");
+	if (!updateMedium)
+		globals::profiler->MarkPassSkipped("ViewAtmosphere::ReflectionMedium");
+	reflectionSeenFrame = frameCount;
+	reflectionLastEye = eyePosition;
+	if (updateSky || updateMedium) {
+		const uint32_t mediumGap = (forceReset || reflectionFrame == UINT32_MAX) ? 0u : (frameCount - reflectionFrame);
+		const bool historyValid = !forceReset && mediumGap > 0u && mediumGap <= kReflectionMediumInterval;
+		const float baseWeight = std::clamp(settings.historyWeight, 0.0f, 0.99f);
+		reflection.history = { historyValid ? std::pow(baseWeight, static_cast<float>(mediumGap)) : 0.0f, 0.0f, 0.0f, 0.0f };
+		reflectionFlags = reflection.flags;
+		reflectionParameters->Update(&reflection, sizeof(reflection));
+		auto bind = [&](UINT slot, ID3D11ShaderResourceView* srv) { context->CSSetShaderResources(slot, 1, &srv); };
+		ID3D11Buffer* shared[] = { globals::state->sharedDataCB->CB(), globals::state->featureDataCB->CB() };
+		context->CSSetConstantBuffers(5, 2, shared);
+		auto* frame = *globals::game::perFrame;
+		context->CSSetConstantBuffers(12, 1, &frame);
+		auto* sampler = reflectionSampler.get();
+		context->CSSetSamplers(0, 1, &sampler);
+		bind(2, sky.texMsLut->srv.get());
+		bind(25, cloudLayer ? cloudLayer->srv.get() : nullptr);
+		bind(50, skylighting.loaded && skylighting.texProbeArray ? skylighting.texProbeArray->srv.get() : nullptr);
+		bind(60, terrainReady ? terrain.texShadowHeight->srv.get() : nullptr);
+		bind(61, sky.texTrLut->srv.get());
+		bind(62, sky.texSvLut->srv.get());
+		bind(63, sky.texApLut->srv.get());
+		bind(67, sky.texVolCubeAux ? sky.texVolCubeAux->srv.get() : nullptr);
+		bind(76, useIBL ? ibl.envIBLTexture->srv.get() : nullptr);
+		bind(77, nullptr);
+		bind(112, sky.texShadowVolume ? sky.texShadowVolume->srv.get() : nullptr);
+		bind(69, sky.texCloudShadowMean ? sky.texCloudShadowMean->srv.get() : nullptr);
+		bind(114, sky.texVolCubeTr ? sky.texVolCubeTr->srv.get() : nullptr);
+		bind(115, sky.texVolCubeLum ? sky.texVolCubeLum->srv.get() : nullptr);
+		bind(127, reflectionParameters->SRV());
+		ID3D11UnorderedAccessView* outputs[2]{};
+		ID3D11UnorderedAccessView* nullOutputs[2]{};
+		if (updateSky) {
+			outputs[0] = reflectionSkySH->uav.get();
+			bind(70, nullptr);
+			globals::profiler->BeginPass("ViewAtmosphere::ReflectionSkySH");
+			context->CSSetUnorderedAccessViews(0, 2, outputs, nullptr);
+			context->CSSetShader(reflectionSkyCS.get(), nullptr, 0);
+			context->Dispatch(1, 1, 1);
+			context->CSSetUnorderedAccessViews(0, 2, nullOutputs, nullptr);
+			globals::profiler->EndPass();
+			reflectionSkyFrame = frameCount;
+			reflectionSkySnapshot = { sky.cbData.sunDir, sky.cbData.dirLightBodyDir, sky.cbData.sunlightColor, sky.cbData.zCameraPlanet, sky.cbData.lightningColorIntensity.w };
+		}
+		if (updateMedium) {
+			bind(77, reflectionSkySH->srv.get());
+			bind(70, CloudDiffuseTransport());
+			const uint32_t target = reflectionIndex ^ 1u;
+			bind(125, reflectionLum[reflectionIndex]->srv.get());
+			bind(126, reflectionTr[reflectionIndex]->srv.get());
+			outputs[0] = reflectionLum[target]->uav.get();
+			outputs[1] = reflectionTr[target]->uav.get();
+			globals::profiler->BeginPass("ViewAtmosphere::ReflectionMedium");
+			context->CSSetUnorderedAccessViews(0, 2, outputs, nullptr);
+			context->CSSetShader(reflectionCS.get(), nullptr, 0);
+			context->Dispatch(16, 32, 1);
+			context->CSSetUnorderedAccessViews(0, 2, nullOutputs, nullptr);
+			globals::profiler->EndPass();
+			reflectionIndex = target;
+			reflectionFrame = frameCount;
+		}
+		for (UINT slot : { 2u, 25u, 50u, 60u, 61u, 62u, 63u, 67u, 69u, 70u, 76u, 77u, 112u, 114u, 115u, 125u, 126u, 127u })
+			bind(slot, nullptr);
+		sampler = nullptr;
+		context->CSSetSamplers(0, 1, &sampler);
+		context->CSSetShader(nullptr, nullptr, 0);
+	}
 	ID3D11ShaderResourceView* result[] = { reflectionLum[reflectionIndex]->srv.get(), reflectionTr[reflectionIndex]->srv.get(), reflectionParameters->SRV() };
 	context->PSSetShaderResources(125, 3, result);
-	reflectionIndex = previous;
 	auto* tail = sky.texSkyTail->srv.get();
 	context->PSSetShaderResources(66, 1, &tail);
 }
@@ -592,7 +638,20 @@ void ViewAtmosphere::ClearShaderCache()
 	integrateCS = nullptr;
 	prepared = ready = false;
 	lastFrame = UINT32_MAX;
+	ResetReflectionHistory();
+}
+
+void ViewAtmosphere::OnSceneTransitionReset(bool)
+{
+	lastFrame = UINT32_MAX;
+	ResetReflectionHistory();
+}
+
+void ViewAtmosphere::ResetReflectionHistory()
+{
 	reflectionFrame = UINT32_MAX;
+	reflectionSkyFrame = UINT32_MAX;
+	reflectionSeenFrame = UINT32_MAX;
 }
 
 bool ViewAtmosphere::CompositeEnabled()
