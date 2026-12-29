@@ -353,6 +353,22 @@ struct PhysicalSky final : public Feature
 	PhysicalSkyLut::AtmosphereLutCache atmosphereLutCache;
 	eastl::unique_ptr<Texture2D> texSvLut = nullptr;  // sky view
 	eastl::unique_ptr<Texture2D> texSkyTail = nullptr;
+	struct SkyLutSnapshot
+	{
+		float3 sunDir{}, masserDir{}, secundaDir{}, dirLightBodyDir{};
+		float3 sunlightColor{}, masserColor{}, secundaColor{};
+		float zCameraPlanet = 0.f, trMix = 0.f, aerosolPhaseG = 0.f;
+		float4 diskAngularRadius{};
+		uint32_t enableVolumetricClouds = 0;
+		float lightningIntensity = 0.f;
+		bool hasDiffuseTransport = false;
+	};
+	uint32_t skyViewLutFrame = UINT32_MAX;
+	uint32_t skyTailFrame = UINT32_MAX;
+	bool skyViewLutValid = false;
+	bool skyTailValid = false;
+	SkyLutSnapshot skyViewLutSnapshot{};
+	SkyLutSnapshot skyTailSnapshot{};
 	eastl::unique_ptr<Texture3D> texApLut = nullptr;
 	eastl::unique_ptr<Texture2D> texApShadow = nullptr;
 
@@ -626,12 +642,15 @@ struct PhysicalSky final : public Feature
 	static_assert(sizeof(CloudAmbientVolumeCB) == 32);
 	eastl::unique_ptr<ConstantBuffer> cloudAmbientVolumeCB = nullptr;
 	uint32_t volFrameIndex = 0;
+	uint32_t volCubeFrameIndex = 0;
+	uint32_t volCubeLastFrame = UINT32_MAX;
 	bool volMainHistoryValid = false;
+	bool volCubeHistoryValid = false;
 	bool cloudHeightBoundsDirty = true;
 	bool cloudWeatherChanged = false;
 	bool volHistoryUnifiedMedium = false;
 	float2 volHistoryFrameDim = {};
-	float volHistoryCurvatureRadius = 0.f;
+	float volHistoryCurvatureRadius = 0.f, volCubeHistoryCurvatureRadius = 0.f;
 	struct CloudWindState
 	{
 		std::array<double, 2> lowOffset = {};
@@ -643,8 +662,10 @@ struct PhysicalSky final : public Feature
 	};
 	CloudWindState volWind;
 	CloudWindState volHistoryWind;
+	CloudWindState volCubeHistoryWind;
 	float4x4 volHistoryViewProj = {};
 	float3 volHistoryCamera = {};
+	float3 volCubeHistoryCamera = {};
 	std::string volCloudSettingsKey;
 	std::string volCloudHistoryKey;
 

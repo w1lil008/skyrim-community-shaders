@@ -28,6 +28,7 @@
 #define I18N_KEY_PREFIX "feature.physical_sky."
 #include "Util.h"
 #include "Utils/DebugSection.h"
+#include "Features/RemoteControl/DevFlags.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	PhysicalSky::WorldspaceInfo,
@@ -1936,11 +1937,14 @@ void PhysicalSky::UpdateShaders()
 		shaders.Cancel();
 		baseShadersQueued = volumetricShadersQueued = false;
 		diskPhaseValid = false;
+		skyViewLutValid = skyTailValid = false;
 		atmosphereLutCache.Invalidate();
 	}
 	shaders.Publish();
-	if (shaders.Pending())
+	if (shaders.Pending()) {
+		skyViewLutValid = skyTailValid = false;
 		atmosphereLutCache.Invalidate();
+	}
 	if (!baseShadersQueued) {
 		CompileShaders();
 		baseShadersQueued = true;
@@ -2342,6 +2346,8 @@ void PhysicalSky::ClearVolumetricToNeutral()
 		context->ClearUnorderedAccessViewFloat(texCloudShadowMean->uav.get(), kClearLuminance);
 	}
 	volumetricNeutralCleared = true;
+	volCubeHistoryValid = false;
+	skyTailValid = false;
 }
 
 void PhysicalSky::Prepass()
@@ -2490,6 +2496,12 @@ void PhysicalSky::Prepass()
 	}
 }
 
+namespace
+{
+	// About 1.8 degrees. Moons that are down have a zero direction, so compare distance, not the dot product.
+	bool moved(const float3& a, const float3& b) { return (a - b).LengthSquared() > 1e-3f; }
+}
+
 void PhysicalSky::GenerateLuts()
 {
 	auto state = globals::state;
@@ -2511,7 +2523,8 @@ void PhysicalSky::GenerateLuts()
 		ID3D11Buffer* sharedBuffers[2]{ state->sharedDataCB->CB(), state->featureDataCB->CB() };
 		context->CSSetConstantBuffers(5, 2, sharedBuffers);
 
-		if (atmosphereLutCache.Update(PhysicalSkyLut::MakeAtmosphereLutKey(cbData))) {
+		const bool atmosphereUpdated = atmosphereLutCache.Update(PhysicalSkyLut::MakeAtmosphereLutKey(cbData));
+		if (atmosphereUpdated) {
 			// -> transmittance
 			uav = texTrLut->uav.get();
 			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
@@ -2532,17 +2545,46 @@ void PhysicalSky::GenerateLuts()
 			globals::profiler->EndPass();
 		}
 
+		auto needsSkyLutRefresh = [&](const SkyLutSnapshot& prev) {
+			const float maxAltMove = 32.0f / Util::Units::GAME_UNIT_TO_M;
+			const float colorJump = 0.1f * std::max({ cbData.sunlightColor.x, cbData.sunlightColor.y, cbData.sunlightColor.z,
+			                                   prev.sunlightColor.x, prev.sunlightColor.y, prev.sunlightColor.z, 1e-4f });
+			const float moonJump = 0.1f * std::max({ cbData.masserColor.x, cbData.secundaColor.x, prev.masserColor.x, prev.secundaColor.x, 1e-4f });
+			return std::abs(cbData.zCameraPlanet - prev.zCameraPlanet) > maxAltMove ||
+			       moved(cbData.sunDir, prev.sunDir) || moved(cbData.masserDir, prev.masserDir) ||
+			       moved(cbData.secundaDir, prev.secundaDir) || moved(cbData.dirLightBodyDir, prev.dirLightBodyDir) ||
+			       (cbData.sunlightColor - prev.sunlightColor).Length() > colorJump ||
+			       (cbData.masserColor - prev.masserColor).Length() > moonJump || (cbData.secundaColor - prev.secundaColor).Length() > moonJump ||
+			       std::abs(cbData.trMix - prev.trMix) > 1e-4f || std::abs(cbData.aerosolPhaseG - prev.aerosolPhaseG) > 1e-4f ||
+			       std::abs(cbData.diskAngularRadius.x - prev.diskAngularRadius.x) > 1e-4f ||
+			       std::abs(cbData.diskAngularRadius.w - prev.diskAngularRadius.w) > 1e-4f;
+		};
+
 		// -> sky-view and directional light transmittance
-		ID3D11UnorderedAccessView* svUavs[2] = { texSvLut->uav.get(), texDirLightTr->uav.get() };
 		srvs = { texTrLut->srv.get(), texMsLut->srv.get() };
-		context->CSSetUnorderedAccessViews(0, 2, svUavs, nullptr);
 		context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
-		context->CSSetShader(csSvLutGen.get(), nullptr, 0);
-		globals::profiler->BeginPass("PhysicalSky::SkyViewLut");
-		context->Dispatch((kSvLutW + 7) >> 3, (kSvLutH + 7) >> 3, 1);
-		globals::profiler->EndPass();
-		ID3D11UnorderedAccessView* nullDirLightTrUav = nullptr;
-		context->CSSetUnorderedAccessViews(1, 1, &nullDirLightTrUav, nullptr);
+		const uint32_t frameCount = state->frameCount;
+		const bool updateSkyViewLut = DEV_FLAG("tmp::sky_full_rate") || atmosphereUpdated || !skyViewLutValid || state->ShouldResetHistory() ||
+		                              frameCount - skyViewLutFrame >= 4u || (frameCount & 3u) == 0u ||
+		                              needsSkyLutRefresh(skyViewLutSnapshot);
+		if (updateSkyViewLut) {
+			ID3D11UnorderedAccessView* svUavs[2] = { texSvLut->uav.get(), texDirLightTr->uav.get() };
+			context->CSSetUnorderedAccessViews(0, 2, svUavs, nullptr);
+			context->CSSetShader(csSvLutGen.get(), nullptr, 0);
+			globals::profiler->BeginPass("PhysicalSky::SkyViewLut");
+			context->Dispatch((kSvLutW + 7) >> 3, (kSvLutH + 7) >> 3, 1);
+			globals::profiler->EndPass();
+			ID3D11UnorderedAccessView* nullDirLightTrUav = nullptr;
+			context->CSSetUnorderedAccessViews(1, 1, &nullDirLightTrUav, nullptr);
+			skyViewLutFrame = frameCount;
+			skyViewLutValid = true;
+			skyViewLutSnapshot = { cbData.sunDir, cbData.masserDir, cbData.secundaDir, cbData.dirLightBodyDir,
+				cbData.sunlightColor, cbData.masserColor, cbData.secundaColor, cbData.zCameraPlanet, cbData.trMix, cbData.aerosolPhaseG, cbData.diskAngularRadius };
+			if (atmosphereUpdated)
+				skyTailValid = false;
+		} else {
+			globals::profiler->MarkPassSkipped("PhysicalSky::SkyViewLut");
+		}
 
 		// -> aerial perspective
 		uav = texApLut->uav.get();
@@ -2570,6 +2612,31 @@ void PhysicalSky::GenerateSkyTail()
 {
 	if (!globals::features::viewAtmosphere.settings.enabled || !texSkyTail || !csSkyTailGen || !globals::features::viewAtmosphere.CompositeEnabled())
 		return;
+	auto* state = globals::state;
+	const uint32_t frameCount = state->frameCount;
+	auto* cloudDiffuseTransport = globals::features::viewAtmosphere.CloudDiffuseTransport();
+	const bool hasDiffuseTransport = cloudDiffuseTransport != nullptr;
+	const float maxAltMove = 32.0f / Util::Units::GAME_UNIT_TO_M;
+	const float colorJump = 0.1f * std::max({ cbData.sunlightColor.x, cbData.sunlightColor.y, cbData.sunlightColor.z,
+	                                   skyTailSnapshot.sunlightColor.x, skyTailSnapshot.sunlightColor.y, skyTailSnapshot.sunlightColor.z, 1e-4f });
+	const bool tailChanged = DEV_FLAG("tmp::sky_full_rate") || !skyTailValid || state->ShouldResetHistory() ||
+	                         std::abs(cbData.zCameraPlanet - skyTailSnapshot.zCameraPlanet) > maxAltMove ||
+	                         moved(cbData.sunDir, skyTailSnapshot.sunDir) ||
+	                         moved(cbData.masserDir, skyTailSnapshot.masserDir) ||
+	                         moved(cbData.secundaDir, skyTailSnapshot.secundaDir) ||
+	                         moved(cbData.dirLightBodyDir, skyTailSnapshot.dirLightBodyDir) ||
+	                         (cbData.sunlightColor - skyTailSnapshot.sunlightColor).Length() > colorJump ||
+	                         std::abs(cbData.trMix - skyTailSnapshot.trMix) > 1e-4f ||
+	                         std::abs(cbData.aerosolPhaseG - skyTailSnapshot.aerosolPhaseG) > 1e-4f ||
+	                         cbData.enableVolumetricClouds != skyTailSnapshot.enableVolumetricClouds ||
+	                         cbData.lightningColorIntensity.w > 0.f || skyTailSnapshot.lightningIntensity > 0.f ||
+	                         hasDiffuseTransport != skyTailSnapshot.hasDiffuseTransport;
+	if (skyTailValid && frameCount == skyTailFrame && !tailChanged)
+		return;
+	if (!tailChanged && (frameCount & 3u) != 2u && frameCount - skyTailFrame < 4u) {
+		globals::profiler->MarkPassSkipped("PhysicalSky::SkyTail");
+		return;
+	}
 	auto* context = globals::d3d::context;
 	ID3D11ShaderResourceView* nullSrv = nullptr;
 	context->PSSetShaderResources(66, 1, &nullSrv);
@@ -2578,7 +2645,6 @@ void PhysicalSky::GenerateSkyTail()
 	context->CSSetShaderResources(112, 1, &cloudShadow);
 	auto* cloudShadowMean = texCloudShadowMean ? texCloudShadowMean->srv.get() : nullptr;
 	context->CSSetShaderResources(69, 1, &cloudShadowMean);
-	auto* cloudDiffuseTransport = globals::features::viewAtmosphere.CloudDiffuseTransport();
 	context->CSSetShaderResources(70, 1, &cloudDiffuseTransport);
 	ID3D11ShaderResourceView* srvs[] = { texTrLut->srv.get(), texMsLut->srv.get() };
 	context->CSSetShaderResources(0, 2, srvs);
@@ -2600,6 +2666,11 @@ void PhysicalSky::GenerateSkyTail()
 	sampler = nullptr;
 	context->CSSetSamplers(0, 1, &sampler);
 	context->CSSetShader(nullptr, nullptr, 0);
+	skyTailFrame = frameCount;
+	skyTailValid = true;
+	skyTailSnapshot = { cbData.sunDir, cbData.masserDir, cbData.secundaDir, cbData.dirLightBodyDir,
+		cbData.sunlightColor, cbData.masserColor, cbData.secundaColor, cbData.zCameraPlanet, cbData.trMix, cbData.aerosolPhaseG, cbData.diskAngularRadius,
+		cbData.enableVolumetricClouds, cbData.lightningColorIntensity.w, hasDiffuseTransport };
 }
 
 void PhysicalSky::AccumShadow()
