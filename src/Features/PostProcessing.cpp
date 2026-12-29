@@ -23,6 +23,7 @@
 #include "Features/LinearLighting.h"
 #include "Features/Upscaling.h"
 #include "Utils/ColorSpace.h"
+#include "Features/RemoteControl/DevFlags.h"
 
 #include <algorithm>
 #include <array>
@@ -804,7 +805,8 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 	PostProcessFeature::TextureInfo lastTexColor = { REX::W32::AsReal(gameTexMain.texture), REX::W32::AsReal(gameTexMain.SRV) };
 	if (!BeginLinearProcessing(lastTexColor))
 		return sceneTarget;
-	auto gameTexMainAlt = useMainCopy ? gameTexMainRT : gameTexMainCopyRT;
+	auto& gameTexOut = a_input == RE::RENDER_TARGETS::kMAIN_COPY ? gameTexMainCopyRT :
+	                   (a_input == RE::RENDER_TARGETS::kMAIN ? gameTexMainRT : renderer->GetRuntimeData().renderTargets[a_input]);
 
 	// update auto-enabled features
 	for (auto& pipe : pipeline) {
@@ -834,13 +836,13 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 	if (linear && canDraw(composite)) {
 		if (canDraw(grading)) {
 			fusedGrading = static_cast<ColorGrading*>(grading.get());
-		} else if (gameTexMain.texture && std::ranges::none_of(pipeline, [&](const auto& pipe) {
+		} else if (gameTexOut.texture && std::ranges::none_of(pipeline, [&](const auto& pipe) {
 					   return canDraw(pipe) && pipe->DrawAfterColorGrading();
 				   })) {
 			// Composite takes a scratch target after the preceding effects have selected
 			// its input. Matching the game target lets writeback use a direct copy.
 			D3D11_TEXTURE2D_DESC targetDesc;
-			REX::W32::AsReal(gameTexMain.texture)->GetDesc(&targetDesc);
+			REX::W32::AsReal(gameTexOut.texture)->GetDesc(&targetDesc);
 			if (targetDesc.Width == sceneColorDesc.Width && targetDesc.Height == sceneColorDesc.Height &&
 				targetDesc.SampleDesc.Count == 1 && targetDesc.SampleDesc.Quality == 0) {
 				copyCB->Update(conversion);
@@ -892,17 +894,17 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 		conversion.inputGamut = colorGraded ? displayGamut : sceneGamut;
 		conversion.scale = exposureResolved ? 1.f : 1.f / globals::state->preExposure;
 	}
-	// Both copies must be ready before either game target is modified. The
-	// alternate is derived from the committed main target, including its format.
-	const auto mainCopy = PrepareRenderTargetCopy(REX::W32::AsReal(gameTexMain.texture), lastTexColor, conversion);
+	// On success, Main_HDRTonemapBlendCinematic_Render passes a_input directly to ISHDR.
+	const auto mainCopy = PrepareRenderTargetCopy(REX::W32::AsReal(gameTexOut.texture), lastTexColor, conversion);
 	if (!mainCopy)
-		return sceneTarget;
-	const auto alternateCopy = PrepareRenderTargetCopy(REX::W32::AsReal(gameTexMainAlt.texture), { REX::W32::AsReal(gameTexMain.texture), REX::W32::AsReal(gameTexMain.SRV) }, CopyCB{});
-	if (!alternateCopy)
 		return sceneTarget;
 
 	CopyToRenderTarget(*mainCopy);
-	CopyToRenderTarget(*alternateCopy);
+	if (DEV_FLAG("tmp::post_second_copy")) {
+		auto& alternate = a_input == RE::RENDER_TARGETS::kMAIN_COPY ? gameTexMainRT : gameTexMainCopyRT;
+		if (const auto copy = PrepareRenderTargetCopy(REX::W32::AsReal(alternate.texture), { REX::W32::AsReal(gameTexOut.texture), REX::W32::AsReal(gameTexOut.SRV) }, CopyCB{}))
+			CopyToRenderTarget(*copy);
+	}
 
 	if (borderDrawn && upscaling.ShouldUseFrameGenerationThisFrame() && !globals::state->permutationData.RenderToUI)
 		static_cast<Border*>(border.get())->ClearMotionVectorsForFrameGen();
