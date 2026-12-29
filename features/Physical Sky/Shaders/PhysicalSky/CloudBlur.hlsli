@@ -64,24 +64,50 @@ static const uint CloudFilterCount = CloudFilterWidth * CloudFilterWidth;
 groupshared float CloudFilterTr[CloudFilterCount];
 groupshared float4 CloudFilterLum[CloudFilterCount];
 groupshared float4 CloudFilterAux[CloudFilterCount];
+groupshared uint CloudFilterHasCloud;
 
 [numthreads(8, 8, 1)] void filterCloud(uint2 pixel : SV_DispatchThreadID, uint2 thread : SV_GroupThreadID, uint lane : SV_GroupIndex) {
 	const VolumetricCloudData info = VolumetricCloudBuffer[0];
 	const int2 maximum = int2(info.activeFrameDim) - 1;
 	const int2 origin = int2(pixel - thread) - CLOUD_BLUR_RADIUS;
-	[unroll] for (uint load = 0u; load < (CloudFilterCount + 63u) / 64u; ++load)
+	if (lane == 0u)
+		CloudFilterHasCloud = 0u;
+	GroupMemoryBarrierWithGroupSync();
+	[unroll] for (uint loadTr = 0u; loadTr < (CloudFilterCount + 63u) / 64u; ++loadTr)
 	{
-		const uint index = lane + load * 64u;
+		const uint index = lane + loadTr * 64u;
 		if (index >= CloudFilterCount)
 			continue;
-		const int2 samplePixel = clamp(origin + int2(index % CloudFilterWidth, index / CloudFilterWidth), 0, maximum);
-		CloudFilterTr[index] = TexCloudResultTr[samplePixel];
-		CloudFilterLum[index] = TexCloudResultLum[samplePixel];
-		CloudFilterAux[index] = TexCloudResultAux[samplePixel];
+		const float transmittance = TexCloudResultTr[clamp(origin + int2(index % CloudFilterWidth, index / CloudFilterWidth), 0, maximum)];
+		CloudFilterTr[index] = transmittance;
+		if (transmittance != 1.0)
+			InterlockedOr(CloudFilterHasCloud, 1u);
+	}
+	GroupMemoryBarrierWithGroupSync();
+	// The rest is only needed when the block or its border holds some cloud
+	const bool hasCloud = CloudFilterHasCloud != 0u;
+	[branch] if (hasCloud)
+	{
+		[unroll] for (uint load = 0u; load < (CloudFilterCount + 63u) / 64u; ++load)
+		{
+			const uint index = lane + load * 64u;
+			if (index >= CloudFilterCount)
+				continue;
+			const int2 samplePixel = clamp(origin + int2(index % CloudFilterWidth, index / CloudFilterWidth), 0, maximum);
+			CloudFilterLum[index] = TexCloudResultLum[samplePixel];
+			CloudFilterAux[index] = TexCloudResultAux[samplePixel];
+		}
 	}
 	GroupMemoryBarrierWithGroupSync();
 	if (any(pixel >= uint2(info.activeFrameDim)))
 		return;
+	[branch] if (!hasCloud)
+	{
+		RWTexFilteredTr[pixel] = 1.0;
+		RWTexFilteredLum[pixel] = 0.0;
+		RWTexFilteredAux[pixel] = TexCloudResultAux[pixel];
+		return;
+	}
 	const uint center = (thread.y + CLOUD_BLUR_RADIUS) * CloudFilterWidth + thread.x + CLOUD_BLUR_RADIUS;
 	const float4 metadata = CloudFilterAux[center];
 	const float falloff = 1.0 - saturate(abs(metadata.x - 1.0) / 6.0);

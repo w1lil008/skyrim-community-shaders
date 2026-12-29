@@ -424,6 +424,39 @@ void RenderUpperViewPixel(uint2 tid)
 
 #include "PhysicalSky/UpperCloudTiles.hlsli"
 
+/** @brief Transmittance above this counts as no cloud: three half-float steps below one, under 0.15% opacity. */
+static const float CloudEmptyTransmittance = 0.9985;
+
+/**
+ * @brief Whether neither the new trace nor the history holds any cloud at this pixel.
+ *
+ * Needs a trace sample on the pixel's own surface: without one, the full path searches further out for clouds
+ * behind foliage. The wind moves clouds far less than a texel per frame, so camera motion alone finds the history.
+ */
+bool IsCloudPixelEmpty(uint2 pixel, float2 position, int2 maximum, float sceneDepth, out float cloudDepth)
+{
+	const VolumetricCloudData info = VolumetricCloudBuffer[0];
+	uint2 dimensions;
+	TexVolLowTr.GetDimensions(dimensions.x, dimensions.y);
+	// Positions fall on quarter texels. The nudge keeps a gather off the boundary between two footprints.
+	const float2 uv = (clamp(position, 0.0, float2(maximum)) + 0.5 + 1.0 / 64.0) / dimensions;
+	const float4 surfaces = abs(TexVolLowAux.GatherGreen(TransmittanceSampler, uv) - sceneDepth) <= 0.064 ? 1.0 : 0.0;
+	const float surfaceCount = dot(surfaces, 1.0);
+	cloudDepth = dot(TexVolLowAux.GatherRed(TransmittanceSampler, uv), surfaces) / max(surfaceCount, 1.0);
+	if (surfaceCount == 0.0 || any(TexVolLowTr.GatherRed(TransmittanceSampler, uv) < CloudEmptyTransmittance))
+		return false;
+	if (info.historyValid == 0u || any(info.previousFrameDim <= 0.0))
+		return true;
+	const float3 previousPosition = CloudScreenRay(pixel) * DecodeCloudDepth(cloudDepth) + FrameBuffer::CameraPosAdjust.xyz - info.previousCamera;
+	const float4 clip = mul(info.previousViewProj, float4(previousPosition, 1));
+	const float2 previousUv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
+	if (clip.w <= 0.0 || any(previousUv != saturate(previousUv)))
+		return true;
+	TexVolHistoryTr.GetDimensions(dimensions.x, dimensions.y);
+	const float2 historyPosition = clamp(previousUv * info.previousFrameDim - 0.5, 0.0, info.previousFrameDim - 1.0);
+	return all(TexVolHistoryTr.GatherRed(TransmittanceSampler, (historyPosition + 0.5) / dimensions) >= CloudEmptyTransmittance);
+}
+
 	[numthreads(8, 8, 1)] void reproject(uint2 pixel : SV_DispatchThreadID)
 {
 	const VolumetricCloudData info = VolumetricCloudBuffer[0];
@@ -434,6 +467,15 @@ void RenderUpperViewPixel(uint2 tid)
 	const uint2 tracePixel = pixel >> (CloudTraceScale + 1u);
 	const float2 currentPosition = (float2(pixel) - CloudPhaseOffset() * CloudTraceScale) * (CloudTraceScale == 1u ? 0.25 : 0.125);
 	const int2 traceMaximum = int2(info.lowFrameDim) - 1;
+	float emptyDepth;
+	[branch] if (!Lightning::HasAnySource() && IsCloudPixelEmpty(pixel, currentPosition, traceMaximum, sceneDepth, emptyDepth))
+	{
+		RWTexTr[pixel] = 1.0;
+		RWTexLum[pixel] = 0.0;
+		RWTexAux[pixel] = float4(emptyDepth, sceneDepth, 0, 0);
+		RWLightningMask[pixel] = 0.0;
+		return;
+	}
 	CloudTemporalSample current;
 	float2 currentDepthRange;
 	float4 currentMinimum, currentMaximum;
