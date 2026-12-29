@@ -62,6 +62,11 @@ static const float3 noise3D[32] = {
 	float3(-0.469, 0.381, 0.947)
 };
 
+// Settled probes are updated once every this many frames, a horizontal slice at a time. Power of two; 1 updates all.
+#ifndef PROBE_UPDATE_INTERVAL
+#	define PROBE_UPDATE_INTERVAL 4
+#endif
+
 [numthreads(8, 8, 1)] void main(uint3 dtid : SV_DispatchThreadID) {
 	const float fadeInThreshold = 15;
 	const static sh2 unitSH = Skylighting::UNIT_SH;
@@ -70,6 +75,16 @@ static const float3 noise3D[32] = {
 	uint3 validMin = (uint3)max(0, settings.ValidMargin.xyz);
 	uint3 validMax = Skylighting::ARRAY_DIM - 1 + (uint3)min(0, settings.ValidMargin.xyz);
 	bool isValid = all(cellID >= validMin) && all(cellID <= validMax);  // check if the cell is newly added
+
+	// The occlusion capture cycles through four corners, one per frame. Shifting the slice order by one every
+	// round stops a slice from always meeting the same corner.
+	const uint updateRound = SharedData::FrameCountAlwaysActive / PROBE_UPDATE_INTERVAL;
+#if PROBE_UPDATE_INTERVAL > 1
+	const bool isTurn = ((dtid.z + SharedData::FrameCountAlwaysActive + updateRound) % PROBE_UPDATE_INTERVAL) == 0;
+	// New cells and cells still fading in are never skipped
+	[branch] if (!isTurn && isValid && outAccumFramesArray[dtid] >= (uint)fadeInThreshold) return;
+#endif
+
 	float3 cellCentreMS = cellID + 0.5 - Skylighting::ARRAY_DIM / 2;
 	cellCentreMS = cellCentreMS / Skylighting::ARRAY_DIM * Skylighting::ARRAY_SIZE + settings.PosOffset.xyz;
 
@@ -111,7 +126,7 @@ static const float3 noise3D[32] = {
 	// Only a valid projection advances the history. Clamping an out-of-range one would sample the
 	// shadow map border into the history, and the jitter can cross the camera near plane.
 	// The history is a shift register of the last 32 accepted samples, so a rejected sample leaves no stale bit.
-	uint jitterIndex = SharedData::FrameCountAlwaysActive % 32;
+	uint jitterIndex = updateRound % 32;  // per round, so every probe still sees all 32 offsets
 	bool advanceShadowHistory = false;
 	float shadowSample = 1.0;
 	if (onScreen) {
