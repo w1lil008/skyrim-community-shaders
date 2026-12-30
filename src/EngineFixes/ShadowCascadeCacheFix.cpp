@@ -157,6 +157,7 @@ void ShadowCascadeCacheFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light
 	const auto& sun = light->GetShadowDirectionalLightRuntimeData();
 	const uint32_t count = std::min<uint32_t>(descriptors.size(), kMaxCascades);
 	cascadeCount = count;
+	placedFrame = globals::state->frameCount;
 
 	for (uint32_t i = 0; i < kMaxCascades; ++i) {
 		auto& state = cascades[i];
@@ -221,6 +222,22 @@ void ShadowCascadeCacheFix::OnCamerasUpdated(RE::BSShadowDirectionalLight* light
 		state.framesReused = 0;
 		state.valid = true;
 	}
+}
+
+bool ShadowCascadeCacheFix::IsRedrawFrame()
+{
+	// Not placed recently (interiors, no sun shadows): nothing is redrawn that work would have to avoid
+	const uint32_t age = globals::state->frameCount - placedFrame;
+	if (age > 1)
+		return false;
+	for (uint32_t i = 0; i < cascadeCount; ++i) {
+		if (!kMaxReuseFrames[i])
+			continue;
+		const auto& state = cascades[i];
+		if (age == 0 ? !state.reused : !state.valid || state.framesReused >= kMaxReuseFrames[i])
+			return true;
+	}
+	return false;
 }
 
 bool ShadowCascadeCacheFix::TrySkipCascade(const RE::BSShadowDirectionalLight* light, RE::BSShadowLight::ShadowmapDescriptor& desc, uint32_t& renderedCount)

@@ -61,6 +61,12 @@ struct ShadowCascadeCacheFix : EngineFix
 		return accumulator && std::ranges::any_of(cascades, [&](const CascadeState& state) { return state.reused && state.accumulator == accumulator; });
 	}
 
+	/**
+	 * @brief Whether a cached sun cascade is drawn again this frame, which costs far more CPU time than other frames.
+	 * Work that can wait a frame uses this to stay off it. Before the cascades are placed this is a prediction from their reuse counts.
+	 */
+	static bool IsRedrawFrame();
+
 	/** @brief Times the sun cascade at this descriptor index was drawn; unchanged while its shadow map is kept. */
 	static uint32_t DrawCount(size_t index) { return index < kMaxCascades ? cascades[index].drawCount : 0; }
 
@@ -111,6 +117,7 @@ private:
 	static inline const RE::BSShadowDirectionalLight* sunLight = nullptr;
 	static inline uint32_t shadowMapSize = 0;
 	static inline uint32_t cascadeCount = 0;
+	static inline uint32_t placedFrame = UINT32_MAX;  // frame the cascades were last placed in
 
 	struct BSShadowDirectionalLight_UpdateCamera
 	{

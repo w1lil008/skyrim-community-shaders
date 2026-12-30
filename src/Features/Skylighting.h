@@ -72,7 +72,7 @@ public:
 
 		float MinDiffuseVisibility;
 		float MinSpecularVisibility;
-		uint AccumulateOcclusion;  // 0 on zenith frames, whose capture is not a sky visibility sample
+		uint AccumulateOcclusion;  // 0 on zenith frames, whose capture is not a sky visibility sample, and on frames without a new capture
 		uint _pad2;
 	};
 	static_assert(sizeof(SkylightingCB) % 16 == 0);
@@ -119,6 +119,10 @@ public:
 	// Every Nth occlusion capture looks straight down instead; coprime with the 4 frustum quadrants so none is starved.
 	static constexpr uint ZENITH_INTERVAL = 7;
 	static constexpr float ZENITH_OCCLUSION_EXTENT = 4096.f;
+	// Frames between occlusion captures once the probes have settled. Each capture draws every caster around the player again.
+	static constexpr uint CAPTURE_INTERVAL = 2;
+	// Captures taken every frame after a reset, enough for the probes to fade in and see all four quadrants several times.
+	static constexpr uint RESET_CAPTURES = 120;
 	// Matches Skylighting::COVERAGE_UNKNOWN in Skylighting.hlsli.
 	static constexpr uint COVERAGE_UNKNOWN = 2;
 
@@ -134,7 +138,10 @@ public:
 	float probeGridBottomZ = -FLT_MAX;
 	REX::W32::XMFLOAT4X4 OcclusionTransform;
 	float4 OcclusionSHBasis4Pi;
-	uint frameCount = 0;
+	uint frameCount = 0;  // occlusion captures taken
+	uint captureAge = 0;  // frames since the last occlusion capture
+	uint fullRateCaptures = RESET_CAPTURES;
+	bool capturedThisFrame = false;
 	// Top-down occluder depth for telling which probes share a receiver's side of a roof.
 	REX::W32::XMFLOAT4X4 ZenithTransform;
 	float3 zenithEyePos;
@@ -169,6 +176,8 @@ public:
 
 	/** @brief Renders the skylighting occlusion map using the precipitation rendering system. */
 	void RenderOcclusion();
+	/** @brief Whether the occlusion map is captured this frame; settled probes take one every CAPTURE_INTERVAL frames, or one frame later to stay off a shadow redraw. */
+	bool ShouldCapture();
 
 	struct Main_Precipitation_RenderOcclusion
 	{

@@ -1,6 +1,8 @@
 #include "Skylighting.h"
 
 #include "Deferred.h"
+#include "EngineFixes/ShadowCascadeCacheFix.h"
+#include "Features/RemoteControl/DevFlags.h"
 #include "I18n/I18n.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -142,6 +144,7 @@ void Skylighting::ResetSkylighting()
 	context->ClearUnorderedAccessViewUint(texProbeCoverage->uav.get(), unknownCoverage);
 	zenithValid = false;
 	zenithEyePending = false;
+	fullRateCaptures = RESET_CAPTURES;
 	// All 32 history bits lit, so a reset does not fade in from black while the history refills
 	const UINT litHistory[4] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
 	context->ClearUnorderedAccessViewUint(texShadowBitmask->uav.get(), litHistory);
@@ -292,7 +295,7 @@ Skylighting::SkylightingCB Skylighting::BuildBufferData(const float3& a_eyePos) 
 		.ZenithValid = loaded && (zenithValid || zenithEyePending),
 		.MinDiffuseVisibility = settings.MinDiffuseVisibility,
 		.MinSpecularVisibility = settings.MinSpecularVisibility,
-		.AccumulateOcclusion = !zenithFrame
+		.AccumulateOcclusion = capturedThisFrame && !zenithFrame
 	};
 }
 
@@ -624,9 +627,26 @@ void Skylighting::SetViewFrustum::thunk(RE::NiCamera* a_camera, RE::NiFrustum* a
 	func(a_camera, a_frustum);
 }
 
+bool Skylighting::ShouldCapture()
+{
+	++captureAge;
+	if (fullRateCaptures) {
+		--fullRateCaptures;
+	} else if (!DEV_FLAG("tmp::sky_capture_full_rate")) {
+		if (captureAge < CAPTURE_INTERVAL)
+			return false;
+		// Wait at most one frame: a fast camera redraws shadows every frame and must not starve the probes
+		if (captureAge == CAPTURE_INTERVAL && ShadowCascadeCacheFix::IsRedrawFrame())
+			return false;
+	}
+	captureAge = 0;
+	return true;
+}
+
 void Skylighting::RenderOcclusion()
 {
 	ZoneScopedS(8);
+	capturedThisFrame = false;
 	auto shaderCache = globals::shaderCache;
 	auto state = globals::state;
 	auto renderer = globals::game::renderer;
@@ -671,13 +691,14 @@ void Skylighting::RenderOcclusion()
 				state->EndPerfEvent();
 			}
 
-			{
+			if (queuedResetSkylighting)
+				ResetSkylighting();
+
+			if (ShouldCapture()) {
 				TracyD3D11Zone(globals::state->tracyCtx, "Skylighting Mask");
 				state->BeginPerfEvent("Skylighting Mask");
 
-				if (queuedResetSkylighting)
-					ResetSkylighting();
-
+				capturedThisFrame = true;
 				frameCount++;
 				zenithFrame = frameCount % ZENITH_INTERVAL == 0;
 
