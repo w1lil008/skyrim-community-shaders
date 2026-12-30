@@ -54,6 +54,7 @@ public:
 		float NewMoonIntensity = 0.05f;
 		float CrescentMoonIntensity = 0.25f;
 		float FullMoonIntensity = 1.0f;
+		float MoonlessNightIntensity = 0.0f;  // light left when no moon is up; 0 leaves only ambient light
 		// Editor IDs; the defaults are realms whose weathers keep the same light around the clock
 		std::vector<std::string> DisabledWorldspaces = { "Blackreach", "AlftandWorld", "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" };
 	};
@@ -107,7 +108,7 @@ public:
 		Sun,
 		Masser,
 		Secunda,
-		Zenith  // fallback when no moon is up: lights as a pseudo skylight, without direct light or VL
+		Zenith  // fallback when no moon is up: a pseudo skylight, whose direct light and VL are scaled by MoonlessNightIntensity
 	};
 
 	/**
@@ -248,6 +249,7 @@ private:
 	float lightNightWeight = 0.0f;
 	float heldFlashScale = 0.0f;  // fWeatherFlashDirectional while Sky::Update runs with it zeroed
 	bool sunBelowHorizon = false;
+	RE::NiPoint3 moonlessDirection = ZenithDirection;  // where Caster::Zenith lights from
 	ShadowFader shadowFader;
 
 	void DisableOnConflict(std::string_view conflictName);

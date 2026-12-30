@@ -30,6 +30,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	NewMoonIntensity,
 	CrescentMoonIntensity,
 	FullMoonIntensity,
+	MoonlessNightIntensity,
 	DisabledWorldspaces)
 
 void SkySync::DrawSettings()
@@ -117,6 +118,9 @@ void SkySync::DrawSettings()
 	ImGui::SliderFloat(T(TKEY("new_moon_intensity"), "New Moon Intensity"), &settings.NewMoonIntensity, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
 	ImGui::SliderFloat(T(TKEY("crescent_intensity"), "Crescent Intensity"), &settings.CrescentMoonIntensity, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
 	ImGui::SliderFloat(T(TKEY("full_moon_intensity"), "Full Moon Intensity"), &settings.FullMoonIntensity, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+	ImGui::SliderFloat(T(TKEY("moonless_night_intensity"), "Moonless Night Intensity"), &settings.MoonlessNightIntensity, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted(T(TKEY("moonless_night_intensity_tooltip"), "Light and shadows left at night when no moon is up, coming from the game's original night direction. 0 leaves only ambient light."));
 
 	ImGui::Checkbox(T(TKEY("override_sky_north"), "Override Sky North"), &settings.OverrideSkyNorth);
 	if (auto _tt = Util::HoverTooltipWrapper())
@@ -148,6 +152,7 @@ void SkySync::LoadSettings(json& o_json)
 	settings.HorizonFadeHours = std::clamp(settings.HorizonFadeHours, 0.0f, MaxHorizonFadeHours);
 	settings.HorizonFadeElevation = std::clamp(settings.HorizonFadeElevation, 0.0f, MaxHorizonFadeElevation);
 	settings.HorizonElevation = std::clamp(settings.HorizonElevation, MinHorizonElevation, 0.0f);
+	settings.MoonlessNightIntensity = std::clamp(settings.MoonlessNightIntensity, 0.0f, 1.0f);
 	SetSunAngle();
 	worldspaceListChanged = true;
 }
@@ -447,6 +452,11 @@ bool SkySync::Update(const RE::Sky* sky)
 	// A sun below the horizon never casts, so skip the search
 	if (!sunBelowHorizon)
 		HoldLowSunDirection(climate->timing, hour, sunDir, directions[static_cast<int>(Caster::Sun)]);
+
+	// Vanilla lights the night along the sun's arc mirrored above the horizon, so a lit moonless night does too
+	moonlessDirection = ZenithDirection;
+	if (sunBelowHorizon && settings.MoonlessNightIntensity > 0.0f)
+		moonlessDirection = { sunDir.x, sunDir.y, std::abs(sunDir.z) };
 
 	const auto calendar = globals::game::calendar;
 	const auto deltaTime = globals::game::deltaTime;
@@ -862,8 +872,10 @@ void SkySync::ShadowFader::Update(const RE::Sky* sky, RE::NiPoint3 dirs[], float
 		best = Caster::Sun;
 	}
 
+	const float moonlessIntensity = globals::features::skySync.settings.MoonlessNightIntensity;
+	const bool moonlessLit = moonlessIntensity > 0.0f;
 	auto casterDir = [&](Caster c) {
-		return c == Caster::Zenith ? ZenithDirection : dirs[static_cast<int>(c)];
+		return c == Caster::Zenith ? globals::features::skySync.moonlessDirection : dirs[static_cast<int>(c)];
 	};
 
 	// If best source changed, begin a new transition
@@ -871,15 +883,15 @@ void SkySync::ShadowFader::Update(const RE::Sky* sky, RE::NiPoint3 dirs[], float
 		source = target;
 		target = best;
 		startDir = currentDir;
-		// The zenith casts no light, so there is nothing to fade out while leaving it
-		startIntensityFactor = source == Caster::Zenith ? 0.0f : intensityFactor;
+		// An unlit zenith leaves nothing to fade out while leaving it
+		startIntensityFactor = source == Caster::Zenith && !moonlessLit ? 0.0f : intensityFactor;
 		startCasterFade = casterFade;
 		fadeTimer = 0.0f;
 		transitioning = true;
 	}
 
 	const RE::NiPoint3 targetDir = casterDir(target);
-	const float targetCasterFade = target == Caster::Zenith ? 0.0f : 1.0f;
+	const float targetCasterFade = target == Caster::Zenith ? moonlessIntensity : 1.0f;
 
 	if (!transitioning) {
 		currentDir = dimDir = targetDir;
@@ -910,9 +922,11 @@ void SkySync::ShadowFader::Update(const RE::Sky* sky, RE::NiPoint3 dirs[], float
 		immediateTransitionRemaining = 0.0f;
 	}
 
-	// The zenith is only a stand-in, so a swing to or from it is dimmed by the real caster's elevation;
+	// An unlit zenith is only a stand-in, so a swing to or from it is dimmed by the real caster's elevation;
 	// startDir is only a fallback for a hidden source, as it is mid-swing when a transition was interrupted
-	if (target == Caster::Zenith) {
+	if (moonlessLit) {
+		dimDir = currentDir;
+	} else if (target == Caster::Zenith) {
 		const RE::NiPoint3 sourceDir = casterDir(source);
 		dimDir = isValidDir(sourceDir) ? sourceDir : startDir;
 	} else {

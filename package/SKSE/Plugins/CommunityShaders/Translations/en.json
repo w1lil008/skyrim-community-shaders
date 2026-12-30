@@ -4450,6 +4450,8 @@
     "feature.sky_sync.moon_light_source_masser": "Masser",
     "feature.sky_sync.moon_light_source_secunda": "Secunda",
     "feature.sky_sync.moon_light_source_tooltip": "Select which moon casts shadows during the night.",
+    "feature.sky_sync.moonless_night_intensity": "Moonless Night Intensity",
+    "feature.sky_sync.moonless_night_intensity_tooltip": "Light and shadows left at night when no moon is up, coming from the game's original night direction. 0 leaves only ambient light.",
     "feature.sky_sync.name": "Sky Sync",
     "feature.sky_sync.new_moon_intensity": "New Moon Intensity",
     "feature.sky_sync.override_sky_north": "Override Sky North",
