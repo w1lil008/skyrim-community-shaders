@@ -1,25 +1,56 @@
-<p align="center">
-  <img src="package/Interface/CommunityShaders/Icons/Community%20Shaders%20Logo/cs-logo.png#gh-dark-mode-only" alt="Community Shaders logo" width="160">
-</p>
+<h1 align="center">Skyrim shader performance experiments</h1>
 
-<h1 align="center">Skyrim Community Shaders</h1>
+<p align="center"><b>An unofficial fork of <a href="https://github.com/community-shaders/skyrim-community-shaders">Community Shaders</a> 2.2.0.</b><br>
+Not made, checked or endorsed by the Community Shaders team. Please don't send them bug reports about it.</p>
 
-<p align="center">SKSE core plugin for community-driven advanced graphics modifications.</p>
+Changes that make one very large Skyrim SE 1.5.97 mod list (about 3,000 mods) smoother on a mid-range PC, with the measurements behind them, including the ones that didn't work out.
 
-<p align="center"><a href="https://www.nexusmods.com/skyrimspecialedition/mods/86492"><b>Nexus</b></a> &nbsp;·&nbsp; <a href="https://modding.wiki/en/skyrim/developers/community-shaders"><b>User Wiki</b></a></p>
+- **Want to play?** Use the [official release](https://www.nexusmods.com/skyrimspecialedition/mods/86492). There are no builds here, on purpose: this was tested on one PC, by one person.
+- **Benchmarks:** [docs/performance](docs/performance/README.md)
 
-<p align="center">
-  <a href="https://github.com/community-shaders/skyrim-community-shaders/releases"><img src="https://img.shields.io/github/v/release/community-shaders/skyrim-community-shaders?style=flat-square" alt="Latest Release"></a>
-  <a href="https://github.com/community-shaders/skyrim-community-shaders/actions"><img src="https://img.shields.io/github/actions/workflow/status/community-shaders/skyrim-community-shaders/release-build.yaml?event=release&style=flat-square" alt="Build Status"></a>
-  <a href="./COPYING.txt"><img src="https://img.shields.io/github/license/community-shaders/skyrim-community-shaders?style=flat-square" alt="License"></a>
-  <a href="https://discord.com/invite/nkrQybAsyy"><img src="https://img.shields.io/discord/1080142797870485606?label=discord&logo=discord&logoColor=white&color=5865F2&style=flat-square" alt="Discord"></a>
-  <a href="https://github.com/community-shaders/skyrim-community-shaders/stargazers"><img src="https://img.shields.io/github/stars/community-shaders/skyrim-community-shaders?logo=github&style=flat-square" alt="Stars"></a>
-  <a href="https://github.com/community-shaders/skyrim-community-shaders/graphs/contributors"><img src="https://img.shields.io/github/contributors/community-shaders/skyrim-community-shaders?style=flat-square" alt="Contributors"></a>
-  <a href="https://github.com/community-shaders/skyrim-community-shaders/issues"><img src="https://img.shields.io/github/issues/community-shaders/skyrim-community-shaders?style=flat-square" alt="Open Issues"></a>
-  <a href="https://github.com/community-shaders/skyrim-community-shaders/commits"><img src="https://img.shields.io/github/last-commit/community-shaders/skyrim-community-shaders?style=flat-square" alt="Last Commit"></a>
-  <a href="https://coderabbit.ai"><img src="https://img.shields.io/coderabbit/prs/github/community-shaders/skyrim-community-shaders?label=CodeRabbit%20reviews&color=FF570A&style=flat-square" alt="CodeRabbit Pull Request Reviews"></a>
-  <a href="https://deepwiki.com/doodlum/skyrim-community-shaders"><img src="https://img.shields.io/badge/DeepWiki-ask-0A66C2?style=flat-square" alt="Ask DeepWiki"></a>
-</p>
+| Branch | What it holds |
+|---|---|
+| `perf-tuning` | The performance changes on top of 2.2.0 |
+| `dlss-fg` | The same, plus DLSS Frame Generation by [finex7070](https://github.com/finex7070/skyrim-community-shaders/tree/feature/dlss-g-upscaling) ([Nexus](https://www.nexusmods.com/skyrimspecialedition/mods/202841)) and one fix of ours |
+| `dev` and the rest | Copies of the original project |
+
+## How AI was used
+
+**Nearly all the new code here was written by AI.** That includes the benchmark scripts, the documentation and this page.
+
+- **Claude (Opus, in Claude Code)** wrote most of the changes, ran the builds, installed them, drove the game for the tests, read the results and wrote this up.
+- **OpenAI Codex (GPT-6.2-Sol)** wrote the smaller terrain tile cache and the cheaper per-draw code. Claude reviewed both and fixed a bug in the first.
+- **Google Antigravity (Gemini Hydrogen)** reviewed the finished changes. It found two real faults in a test tool, both fixed.
+- **The person who owns this fork** chose the goals, decided what stayed and what was dropped, gave the go-ahead for commits, and play-tested. They spotted the frame generation bug fixed in `dlss-fg` while playing.
+- **Not done:** no experienced graphics programmer has reviewed this code line by line. Treat it that way.
+
+Upstream accepts AI-assisted work only from people who can explain and defend it, so nothing here has been offered to them as it stands. The DLSS Frame Generation code is finex7070's, not ours; its Nexus page has its own AI disclosure.
+
+Community Shaders itself, which is almost everything in this repository, is the work of its [contributors](https://github.com/community-shaders/skyrim-community-shaders/graphs/contributors).
+
+## What changed
+
+| Change | Effect | Cost or risk |
+|---|---|---|
+| Skip cloud work in empty sky | 0.2 to 0.35 ms less graphics time | None seen |
+| Update reflected atmosphere, small sky passes and skylighting probes less often | About 0.25 ms less graphics time | A forced jump in time of day looks blocky for about a second, with or without it |
+| One final copy instead of two | 0.04 ms | None seen |
+| Capture the sky every second frame | Together with the next row, about 0.4 ms in the city | Probes settle half as fast |
+| Draw outdoor reflections half as often | See above; the largest single drawing cost found on the main thread | Reflections refresh every 12th call, not every 6th |
+| Terrain tile cache sized to the render resolution | 162 MB less graphics memory at 1080p with DLSS Quality | Falls back to the old size above 1280 x 800 render pixels |
+| Cheaper skin, grass collision and shader tracking per draw | Not timed on its own | None seen |
+| Optional light on nights with no moon up | Off by default | None |
+| Memory report and stack sampler for tests | None in normal play | Test tools |
+
+Upstream has since stopped reusing sun shadow cascades between frames ([#3675](https://github.com/community-shaders/skyrim-community-shaders/pull/3675)); this fork is still on the version that does.
+
+**Known problems:** the game crashes about once in 40 rapid teleports with this mod list. The cause is not known, and it is not shown whether this fork, Community Shaders or another mod is responsible. Two temporary test switches (`tmp::`) are still in the code. Rain, storms, long interiors and close-up water are barely tested.
+
+---
+
+# Building
+
+These instructions are the original project's, unchanged. To build this fork, clone this repository instead and check out one of the branches above.
 
 ## About this fork: DLSS Frame Generation
 

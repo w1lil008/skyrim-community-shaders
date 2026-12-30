@@ -1,0 +1,49 @@
+day,setup,route,run,median_ms,mean_ms,p99_ms,low_1pct_fps,worst_ms,frames_over_2x_median,vram_mb,spilled_mb,source
+2026-12-29,ENB reference,city,1,12.257,13.158,24.275,29.9,96.86,39,5342,486,Windows DXGI events
+2026-12-29,ENB reference,city,2,12.487,13.332,24.323,32.9,91.85,25,5240,399,Windows DXGI events
+2026-12-29,ENB reference,city,3,12.197,13.07,24.153,32.4,113.15,37,5376,615,Windows DXGI events
+2026-12-29,ENB reference,wild,1,12.775,13.004,20.128,37.8,79.38,13,5078,374,Windows DXGI events
+2026-12-29,ENB reference,wild,2,13.121,13.528,21.017,33.2,131.13,14,4726,339,Windows DXGI events
+2026-12-29,ENB reference,wild,3,12.688,12.991,20.798,41.9,48.56,9,4787,113,Windows DXGI events
+2026-12-29,"Fork, first 5 commits, Developer Mode on",city,1,13.819,14.463,25.965,27.8,115.02,24,5427,498,Windows DXGI events
+2026-12-29,"Fork, first 5 commits, Developer Mode on",city,2,14.009,14.613,25.669,28.4,114.42,23,5667,642,Windows DXGI events
+2026-12-29,"Fork, first 5 commits, Developer Mode on",city,3,13.941,14.468,24.809,29.0,152.29,17,5560,631,Windows DXGI events
+2026-12-29,"Fork, first 5 commits, Developer Mode on",wild,1,14.153,14.565,25.633,24.4,130.21,31,5533,338,Windows DXGI events
+2026-12-30,"Fork, round 2, Developer Mode off",city,1,10.857,11.482,20.337,34.7,125.22,38,5597,557,in-game recorder
+2026-12-30,"Fork, round 2, Developer Mode off",wild,1,12.404,12.487,20.689,30.4,193.69,19,5609,760,in-game recorder
+2026-12-30,"Fork, round 2, Developer Mode off",city,2,10.906,11.468,20.223,36.2,94.11,25,5422,833,in-game recorder
+2026-12-30,"Fork, round 2, Developer Mode off",wild,2,14.445,14.957,23.726,30.5,121.08,15,5313,701,in-game recorder
+2026-12-30,"Round 2, shadow maps 4096",wild,1,12.073,12.463,24.64,22.5,191.72,52,5487,241,in-game recorder
+2026-12-30,"Round 2, shadow maps 4096",wild,2,11.804,11.999,22.59,29.3,120.19,43,5457,252,in-game recorder
+2026-12-30,"Round 2, shadow maps 4096",wild,3,12.115,12.527,21.848,34.6,80.1,29,5425,650,in-game recorder
+2026-12-30,"Round 2, shadow maps 2048",wild,1,12.505,12.455,21.339,28.4,140.89,22,5259,673,in-game recorder
+2026-12-30,"Round 2, shadow maps 2048",wild,2,12.271,12.165,19.921,41.6,53.48,14,5473,752,in-game recorder
+2026-12-30,"Round 2, shadow maps 2048",wild,3,11.894,12.067,22.368,37.0,38.43,28,5532,611,in-game recorder
+2026-12-30,"Round 2, 4096, textures 2K and up halved",wild,1,12.092,12.047,19.537,39.8,64.49,15,5366,223,in-game recorder
+2026-12-30,"Round 2, 4096, textures 2K and up halved",wild,2,11.816,11.822,18.493,43.3,60.84,15,4991,408,in-game recorder
+2026-12-30,"Round 2, 4096, textures 2K and up halved",wild,3,11.85,11.908,19.562,44.4,33.57,14,5017,409,in-game recorder
+2026-12-30,"Round 2, 2048, textures 2K and up halved",wild,1,12.113,11.976,19.445,41.9,45.73,13,4890,322,in-game recorder
+2026-12-30,"Round 2, 2048, textures 2K and up halved",wild,2,11.451,11.437,18.644,45.5,30.86,16,4852,321,in-game recorder
+2026-12-30,"Round 2, 2048, textures 2K and up halved",wild,3,11.189,11.371,18.904,44.9,30.07,20,5054,155,in-game recorder
+2026-12-30,"Round 2, 2048, textures 4K and up halved",wild,1,12.2,12.041,19.07,39.0,72.09,14,5509,343,in-game recorder
+2026-12-30,"Round 2, 2048, textures 4K and up halved",wild,2,11.831,11.791,19.346,39.0,72.01,14,5065,465,in-game recorder
+2026-12-30,"Round 2, 2048, textures 4K and up halved",wild,3,11.611,11.687,18.871,42.4,58.05,19,5002,472,in-game recorder
+2026-12-30,"Round 2, 2048, textures 4K and up halved",city,1,11.062,11.775,23.528,33.3,95.28,65,5320,446,in-game recorder
+2026-12-30,"Round 2, 2048, textures 4K and up halved",city,2,11.468,12.112,21.059,40.5,84.52,21,5292,426,in-game recorder
+2026-12-30,"Round 2, shadow maps 2048 (second launch)",wild,1,11.894,11.773,19.517,35.7,166.06,21,5483,435,in-game recorder
+2026-12-30,"Round 2, shadow maps 2048 (second launch)",wild,2,12.103,11.961,19.225,42.6,62.45,10,5510,865,in-game recorder
+2026-12-30,"Round 2, shadow maps 2048 (second launch)",wild,3,12.001,12.161,21.136,40.8,50.8,19,5251,811,in-game recorder
+2026-12-30,"Round 2, shadow maps 2048 (second launch)",city,1,11.226,11.953,21.609,36.9,74.89,42,5588,893,in-game recorder
+2026-12-30,"Round 2, shadow maps 2048 (second launch)",city,2,11.01,11.705,20.251,41.9,55.45,25,5685,962,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved, Medal recording",wild,1,12.731,12.766,21.42,36.3,70.03,16,5213,462,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved, Medal recording",wild,2,12.892,13.006,21.759,39.5,47.03,11,5216,489,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved, Medal recording",wild,3,14.711,14.898,22.43,38.4,45.37,6,5147,496,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved, Medal recording",city,1,11.861,12.707,26.276,30.1,97.3,93,5135,509,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved, Medal recording",city,2,11.633,12.379,21.949,33.6,170.16,28,5241,484,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved, Medal recording",city,3,13.117,13.841,26.172,27.1,115.63,43,5203,517,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved, Medal recording",wild,4,13.04,13.386,21.492,38.1,55.19,14,5199,453,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved",wild,1,12.021,11.908,19.242,30.7,210.63,14,5452,335,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved",wild,2,11.888,11.862,21.445,38.8,43.6,29,5334,424,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved",wild,3,11.499,11.578,18.894,45.1,30.07,17,5193,433,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved",city,1,11.661,12.183,21.02,37.5,101.66,15,5368,397,in-game recorder
+2026-12-30,"Final, 2048, 4K and up halved",city,2,11.255,11.977,21.288,42.3,64.6,26,5675,697,in-game recorder
