@@ -13,8 +13,6 @@
 #define EM_VT_PAGE_TEXELS 128
 #define EM_VT_BORDER 8
 #define EM_VT_TILE 144
-#define EM_VT_TILES 64
-#define EM_VT_POOL_SIZE 9216
 // World units per texel at mip 0.
 #define EM_VT_TEXEL0 0.125
 // Texels of anisotropy the border can absorb on the major axis.
@@ -120,20 +118,27 @@ namespace TerrainVT
 		return false;
 	}
 
+	float2 PoolSize()
+	{
+		uint width, height, slices;
+		TerrainVTPool.GetDimensions(width, height, slices);
+		return float2(width, height);
+	}
+
 	/// Pool UV of `worldXY` inside `tile` of mip `m`.
-	float2 PoolUV(float2 worldXY, uint2 tile, uint m)
+	float2 PoolUV(float2 worldXY, uint2 tile, uint m, float2 poolSize)
 	{
 		const float side = EM_VT_PAGE_TEXELS * EM_VT_TEXEL0 * (float)(1u << m);
 		const float2 inPage = frac(worldXY / side);
-		return (tile * EM_VT_TILE + EM_VT_BORDER + inPage * EM_VT_PAGE_TEXELS) / EM_VT_POOL_SIZE;
+		return (tile * EM_VT_TILE + EM_VT_BORDER + inPage * EM_VT_PAGE_TEXELS) / poolSize;
 	}
 
 	/// World-unit gradients to pool UV gradients at mip `m`, the major axis capped at EM_VT_MAX_ANISO texels.
-	void PoolGradients(float2 dx, float2 dy, uint m, out float2 poolDX, out float2 poolDY)
+	void PoolGradients(float2 dx, float2 dy, uint m, float2 poolSize, out float2 poolDX, out float2 poolDY)
 	{
 		const float toTexels = 1.0 / (EM_VT_TEXEL0 * (float)(1u << m));
 		const float major = max(length(dx), length(dy)) * toTexels;
-		const float scale = toTexels * min(1.0, EM_VT_MAX_ANISO / max(major, 1e-6)) / EM_VT_POOL_SIZE;
+		const float2 scale = toTexels * min(1.0, EM_VT_MAX_ANISO / max(major, 1e-6)) / poolSize;
 		poolDX = dx * scale;
 		poolDY = dy * scale;
 	}
@@ -150,9 +155,10 @@ namespace TerrainVT
 		r.hit = Lookup(worldXY, mip, tile, m);
 		[branch] if (r.hit)
 		{
-			const float2 uv = PoolUV(worldXY, tile, m);
+			const float2 poolSize = PoolSize();
+			const float2 uv = PoolUV(worldXY, tile, m, poolSize);
 			float2 gx, gy;
-			PoolGradients(dx, dy, m, gx, gy);
+			PoolGradients(dx, dy, m, poolSize, gx, gy);
 			r.albedo = TerrainVTPool.SampleGrad(TerrainVTSampler, float3(uv, 0), gx, gy);
 			r.normalGloss = TerrainVTPool.SampleGrad(TerrainVTSampler, float3(uv, 1), gx, gy);
 			r.rmaos = TerrainVTPool.SampleGrad(TerrainVTSampler, float3(uv, 2), gx, gy);
@@ -239,7 +245,7 @@ namespace TerrainVT
 		}
 		float stored = 0.5;
 		[branch] if (cached.hit)
-			stored = TerrainVTPool.SampleLevel(TerrainVTSampler, float3(PoolUV(worldXY, cached.tile, cached.mip), 3), 0).a;
+			stored = TerrainVTPool.SampleLevel(TerrainVTSampler, float3(PoolUV(worldXY, cached.tile, cached.mip, PoolSize()), 3), 0).a;
 		return DecodeHeight(stored);
 	}
 }

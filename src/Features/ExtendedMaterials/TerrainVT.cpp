@@ -12,7 +12,6 @@
 
 namespace
 {
-	constexpr uint32_t kTileCount = TerrainVT::kTilesX * TerrainVT::kTilesY;
 	constexpr uint32_t kTableEntries = TerrainVT::kTableSize * TerrainVT::kTableSize;
 }
 
@@ -53,20 +52,6 @@ void TerrainVT::SetupResources()
 		srvDesc.Texture2DArray.ArraySize = kMips;
 		pageTable->CreateSRV(srvDesc);
 
-		D3D11_TEXTURE2D_DESC poolDesc{};
-		poolDesc.Width = kTilesX * kTileTexels;
-		poolDesc.Height = kTilesY * kTileTexels;
-		poolDesc.MipLevels = 1;
-		poolDesc.ArraySize = kSlices;
-		poolDesc.Format = DXGI_FORMAT_BC3_UNORM;
-		poolDesc.SampleDesc.Count = 1;
-		poolDesc.Usage = D3D11_USAGE_DEFAULT;
-		poolDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		pool = std::make_unique<Texture2D>(poolDesc, "ExtendedMaterials::TerrainVT Pool");
-		srvDesc.Format = poolDesc.Format;
-		srvDesc.Texture2DArray.ArraySize = kSlices;
-		pool->CreateSRV(srvDesc);
-
 		D3D11_TEXTURE2D_DESC scratchDesc{};
 		scratchDesc.Width = kTileTexels;
 		scratchDesc.Height = kTileTexels;
@@ -78,6 +63,7 @@ void TerrainVT::SetupResources()
 		scratchDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 		scratch = std::make_unique<Texture2D>(scratchDesc, "ExtendedMaterials::TerrainVT Scratch");
 		srvDesc.Format = scratchDesc.Format;
+		srvDesc.Texture2DArray.ArraySize = kSlices;
 		scratch->CreateSRV(srvDesc);
 		for (uint32_t slice = 0; slice < kSlices; ++slice) {
 			D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
@@ -139,8 +125,10 @@ void TerrainVT::SetupResources()
 	}
 
 	compress.SetupResources();
+	pool.reset();
+	tiles.clear();
+	shown = {};
 
-	tiles.assign(kTileCount, Tile{});
 	resident.clear();
 	pending.clear();
 	cpuTable.fill(0);
@@ -179,9 +167,56 @@ bool TerrainVT::FeedbackShaderReady()
 	return true;
 }
 
+void TerrainVT::UpdatePool()
+{
+	// Upscaling sets the render ratios during viewport updates, after resource setup.
+	if (tiles.size() == kTilesX * kLargeTilesY)
+		return;
+
+	const auto* state = globals::game::graphicsState;
+	const auto size = Util::ConvertToDynamic({ static_cast<float>(state->screenWidth), static_cast<float>(state->screenHeight) }, true);
+	if (!(size.x > 0 && size.y > 0))
+		return;
+
+	const uint32_t rows = size.x * size.y <= 1280.0f * 800.0f ? kSmallTilesY : kLargeTilesY;
+	if (tiles.size() == kTilesX * rows)
+		return;
+
+	// Grow at most once. Drop old mappings before publishing a new, empty pool.
+	InvalidateAll();
+	pool.reset();
+	try {
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = kTilesX * kTileTexels;
+		desc.Height = rows * kTileTexels;
+		desc.MipLevels = 1;
+		desc.ArraySize = kSlices;
+		desc.Format = DXGI_FORMAT_BC3_UNORM;
+		desc.SampleDesc.Count = 1;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		pool = std::make_unique<Texture2D>(desc, "ExtendedMaterials::TerrainVT Pool");
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = desc.Format;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+		srvDesc.Texture2DArray.MipLevels = 1;
+		srvDesc.Texture2DArray.ArraySize = kSlices;
+		pool->CreateSRV(srvDesc);
+		tiles.assign(kTilesX * rows, Tile{});
+	} catch (...) {
+		logger::error("[Extended Materials] Terrain virtual texture pool creation failed; it is off");
+		pool.reset();
+		enabled = false;
+	}
+}
+
 void TerrainVT::Update()
 {
 	if (!enabled)
+		return;
+
+	UpdatePool();
+	if (!pool)
 		return;
 
 	RE::TESWorldSpace* worldSpace = LodTerrain::CurrentLandWorldSpace();
@@ -201,6 +236,7 @@ void TerrainVT::Update()
 	if (now - lastCountersLog >= std::chrono::seconds(2)) {
 		lastCountersLog = now;
 		shown = counters;
+		shown.tileCount = static_cast<uint32_t>(tiles.size());
 		shown.pending = static_cast<uint32_t>(pending.size());
 		for (const auto& tile : tiles) {
 			shown.tilesUsed += tile.used;
@@ -213,7 +249,7 @@ void TerrainVT::Update()
 void TerrainVT::DispatchFeedback(ID3D11ShaderResourceView* depth)
 {
 	// No land to page in an interior or outside the world.
-	if (!enabled || !depth || !lastWorldSpace || !FeedbackShaderReady())
+	if (!enabled || !pool || !depth || !lastWorldSpace || !FeedbackShaderReady())
 		return;
 
 	winrt::com_ptr<ID3D11Resource> resource;
@@ -382,7 +418,7 @@ int32_t TerrainVT::AllocateTile()
 std::vector<TerrainVT::Page> TerrainVT::TakeBakes(const std::function<bool(const Page&)>& bakeable)
 {
 	std::vector<Page> bakes;
-	if (!enabled)
+	if (!enabled || !pool)
 		return bakes;
 
 	std::erase_if(pending, [&](const Page& page) {
@@ -460,7 +496,7 @@ TerrainVT::WorldRect TerrainVT::BeginPage(const Page& page)
 
 void TerrainVT::FinishPage(const Page& page, bool complete)
 {
-	if (!enabled || page.tileX >= kTilesX || page.tileY >= kTilesY)
+	if (!enabled || page.tileX >= kTilesX || page.tileY >= tiles.size() / kTilesX)
 		return;
 	auto& tile = tiles[page.tileY * kTilesX + page.tileX];
 	// The tile was evicted or reassigned while the page baked.
@@ -541,7 +577,7 @@ void TerrainVT::UploadPageTable()
 
 void TerrainVT::Bind(ID3D11DeviceContext* context)
 {
-	if (!Enabled()) {
+	if (!Enabled() || !pool) {
 		ID3D11ShaderResourceView* none = nullptr;
 		ID3D11SamplerState* noSampler = nullptr;
 		context->PSSetShaderResources(kPageTableSlot, 1, &none);

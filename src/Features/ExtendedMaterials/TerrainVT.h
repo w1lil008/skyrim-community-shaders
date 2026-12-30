@@ -25,9 +25,9 @@ public:
 	static constexpr uint32_t kBorder = 8;                              // EM_VT_BORDER: absorbs an 8x anisotropic footprint (EM_VT_MAX_ANISO)
 	static constexpr uint32_t kTileTexels = kPageTexels + 2 * kBorder;  // 144
 	static_assert(kTileTexels == TerrainVTCompress::kTileTexels);
-	// 4096 tiles: a 1440p view of open terrain requests about 3000 pages (9216^2 BC3 x 4 slices, 340 MB).
-	static constexpr uint32_t kTilesX = 64;  // EM_VT_TILES
-	static constexpr uint32_t kTilesY = 64;  // EM_VT_TILES
+	static constexpr uint32_t kTilesX = 64;
+	static constexpr uint32_t kSmallTilesY = 32;
+	static constexpr uint32_t kLargeTilesY = 64;
 	static constexpr uint32_t kTableSize = 64;
 	static constexpr uint32_t kSlices = TerrainVTCompress::kSlices;
 	/// Mip 0 texel, world units.
@@ -86,7 +86,7 @@ public:
 		}
 	};
 
-	/** @brief Creates the page table, pool, scratch tile, feedback buffers and sampler. A failure disables the RVT. */
+	/** @brief Creates the page table, scratch tile, feedback buffers and sampler. A failure disables the RVT. */
 	void SetupResources();
 
 	/** @brief Drops the feedback shader (it recompiles in the background) and evicts every page. */
@@ -96,7 +96,7 @@ public:
 	bool Enabled() const { return enabled && !shaderFailed && !compress.Failed(); }
 
 	/**
-	 * @brief Reads back a finished feedback frame and updates residency and the bake queue.
+	 * @brief Sizes the pool, reads back a finished feedback frame and updates residency and the bake queue.
 	 * @note Render thread, early in the frame, before TakeBakes. Evicts everything when the worldspace changes.
 	 */
 	void Update();
@@ -153,7 +153,7 @@ public:
 	{
 		uint32_t frames = 0, readbacks = 0, requested = 0, taken = 0, allocFailed = 0, lruEvicted = 0, rectEvicted = 0,
 				 allEvicted = 0, entriesCleared = 0, finished = 0, incomplete = 0, skipped = 0, cellChanges = 0, lodUploads = 0;
-		uint32_t pending = 0, tilesUsed = 0, tilesReady = 0;  // at the end of the window
+		uint32_t pending = 0, tileCount = 0, tilesUsed = 0, tilesReady = 0;  // at the end of the window
 		std::array<uint32_t, 12> requestedPerMip{};           // last readback, ready pages included
 	} counters, shown;
 
@@ -167,6 +167,8 @@ private:
 	};
 
 	using ShaderFuture = std::shared_future<ID3D11DeviceChild*>;
+
+	void UpdatePool();
 
 	static uint64_t Key(uint32_t mip, int32_t x, int32_t y);
 	static uint32_t Entry(const Page& page);
@@ -197,7 +199,7 @@ private:
 	winrt::com_ptr<ID3D11SamplerState> sampler;
 	winrt::com_ptr<ID3D11DeviceContext1> context1;
 	ShaderFuture feedbackCS;
-	bool enabled = false;
+	std::atomic<bool> enabled = false;
 	/** Written on the render thread, read by shader compile workers through Enabled(). */
 	std::atomic<bool> shaderFailed = false;
 
