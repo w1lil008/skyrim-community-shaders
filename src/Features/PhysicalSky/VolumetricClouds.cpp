@@ -7,7 +7,6 @@
 #include "Features/ViewAtmosphere.h"
 #include "State.h"
 #include "Util.h"
-#include "Features/RemoteControl/DevFlags.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1949,7 +1948,7 @@ void PhysicalSky::RenderVolumetricClouds(VolumetricCloudPass a_pass)
 		const float3 cubeCamera = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
 		if (!volMainHistoryValid || state->ShouldResetHistory() || (cubeCamera - volCubeHistoryCamera).LengthSquared() > maxCubeMove * maxCubeMove)
 			volCubeHistoryValid = false;
-		const bool updateCubemap = DEV_FLAG("tmp::sky_full_rate") || !volCubeHistoryValid || volCubeLastFrame == UINT32_MAX || (frameCount & 1u) == 1u ||
+		const bool updateCubemap = !volCubeHistoryValid || volCubeLastFrame == UINT32_MAX || (frameCount & 1u) == 1u ||
 		                           frameCount - volCubeLastFrame >= 2u || lightning.HasSource() || cbData.lightningColorIntensity.w > 0.f ||
 		                           stormActive || cloudWeatherChanged;  // storm parcels only keep one frame of motion history
 		if (updateCubemap) {

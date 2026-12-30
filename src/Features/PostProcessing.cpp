@@ -23,7 +23,6 @@
 #include "Features/LinearLighting.h"
 #include "Features/Upscaling.h"
 #include "Utils/ColorSpace.h"
-#include "Features/RemoteControl/DevFlags.h"
 
 #include <algorithm>
 #include <array>
@@ -900,11 +899,6 @@ std::optional<RE::RENDER_TARGET> PostProcessing::PreProcess(RE::RENDER_TARGET a_
 		return sceneTarget;
 
 	CopyToRenderTarget(*mainCopy);
-	if (DEV_FLAG("tmp::post_second_copy")) {
-		auto& alternate = a_input == RE::RENDER_TARGETS::kMAIN_COPY ? gameTexMainRT : gameTexMainCopyRT;
-		if (const auto copy = PrepareRenderTargetCopy(REX::W32::AsReal(alternate.texture), { REX::W32::AsReal(gameTexOut.texture), REX::W32::AsReal(gameTexOut.SRV) }, CopyCB{}))
-			CopyToRenderTarget(*copy);
-	}
 
 	if (borderDrawn && upscaling.ShouldUseFrameGenerationThisFrame() && !globals::state->permutationData.RenderToUI)
 		static_cast<Border*>(border.get())->ClearMotionVectorsForFrameGen();

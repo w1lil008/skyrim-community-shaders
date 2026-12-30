@@ -28,7 +28,6 @@
 #define I18N_KEY_PREFIX "feature.physical_sky."
 #include "Util.h"
 #include "Utils/DebugSection.h"
-#include "Features/RemoteControl/DevFlags.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	PhysicalSky::WorldspaceInfo,
@@ -2564,7 +2563,7 @@ void PhysicalSky::GenerateLuts()
 		srvs = { texTrLut->srv.get(), texMsLut->srv.get() };
 		context->CSSetShaderResources(0, (int)srvs.size(), srvs.data());
 		const uint32_t frameCount = state->frameCount;
-		const bool updateSkyViewLut = DEV_FLAG("tmp::sky_full_rate") || atmosphereUpdated || !skyViewLutValid || state->ShouldResetHistory() ||
+		const bool updateSkyViewLut = atmosphereUpdated || !skyViewLutValid || state->ShouldResetHistory() ||
 		                              frameCount - skyViewLutFrame >= 4u || (frameCount & 3u) == 0u ||
 		                              needsSkyLutRefresh(skyViewLutSnapshot);
 		if (updateSkyViewLut) {
@@ -2619,7 +2618,7 @@ void PhysicalSky::GenerateSkyTail()
 	const float maxAltMove = 32.0f / Util::Units::GAME_UNIT_TO_M;
 	const float colorJump = 0.1f * std::max({ cbData.sunlightColor.x, cbData.sunlightColor.y, cbData.sunlightColor.z,
 	                                   skyTailSnapshot.sunlightColor.x, skyTailSnapshot.sunlightColor.y, skyTailSnapshot.sunlightColor.z, 1e-4f });
-	const bool tailChanged = DEV_FLAG("tmp::sky_full_rate") || !skyTailValid || state->ShouldResetHistory() ||
+	const bool tailChanged = !skyTailValid || state->ShouldResetHistory() ||
 	                         std::abs(cbData.zCameraPlanet - skyTailSnapshot.zCameraPlanet) > maxAltMove ||
 	                         moved(cbData.sunDir, skyTailSnapshot.sunDir) ||
 	                         moved(cbData.masserDir, skyTailSnapshot.masserDir) ||

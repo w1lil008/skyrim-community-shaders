@@ -19,7 +19,6 @@
 #include "State.h"
 #include "Util.h"
 #include "Utils/DebugSection.h"
-#include "Features/RemoteControl/DevFlags.h"
 
 #define I18N_KEY_PREFIX "feature.view_atmosphere."
 
@@ -537,9 +536,9 @@ void ViewAtmosphere::RenderReflection()
 	                        sky.cbData.dirLightBodyDir.Dot(reflectionSkySnapshot.dirLightDir) < 0.9995f ||
 	                        (sky.cbData.sunlightColor - reflectionSkySnapshot.sunlightColor).Length() > 0.1f * colorScale ||
 	                        sky.cbData.lightningColorIntensity.w > 0.0f || reflectionSkySnapshot.lightningIntensity > 0.0f;
-	const bool updateSky = DEV_FLAG("tmp::reflection_full_rate") || forceReset || skyChanged || (frameCount & (kReflectionSkyInterval - 1u)) == 1u ||
+	const bool updateSky = forceReset || skyChanged || (frameCount & (kReflectionSkyInterval - 1u)) == 1u ||
 	                       frameCount - reflectionSkyFrame >= kReflectionSkyInterval;
-	const bool updateMedium = DEV_FLAG("tmp::reflection_full_rate") || forceReset || reflectionFrame == UINT32_MAX || (frameCount & (kReflectionMediumInterval - 1u)) == 0u ||
+	const bool updateMedium = forceReset || reflectionFrame == UINT32_MAX || (frameCount & (kReflectionMediumInterval - 1u)) == 0u ||
 	                          frameCount - reflectionFrame >= kReflectionMediumInterval;
 	if (!updateSky)
 		globals::profiler->MarkPassSkipped("ViewAtmosphere::ReflectionSkySH");
