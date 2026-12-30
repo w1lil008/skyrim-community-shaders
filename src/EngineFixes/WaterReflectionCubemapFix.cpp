@@ -1,5 +1,6 @@
 #include "WaterReflectionCubemapFix.h"
 
+#include "Features/RemoteControl/DevFlags.h"
 #include "Globals.h"
 #include "State.h"
 
@@ -59,6 +60,7 @@ void WaterReflectionCubemapFix::ResetCubemapOnSceneChange()
 	previousInteriorCell = interiorCell;
 	previousWorldSpace = worldSpace;
 	initialized = true;
+	fillFaces = kFillFaces;
 }
 
 void WaterReflectionCubemapFix::RenderExteriorCubemap()
@@ -118,5 +120,18 @@ void WaterReflectionCubemapFix::BSWaterShader_SetupGeometry::thunk(RE::BSShader*
 void WaterReflectionCubemapFix::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camera, int faces, bool a3, bool a4, bool a5)
 {
 	lastCubemapFrame = globals::state->frameCount;
+	if (fillFaces) {
+		--fillFaces;
+	} else if (const auto sky = globals::game::sky; std::has_single_bit(static_cast<uint32_t>(faces)) && sky && sky->mode.get() == RE::Sky::Mode::kFull && !DEV_FLAG("tmp::cubemap_full_rate")) {
+		// Each face draws the surroundings again. The faces come in turn, so every other call is skipped and each
+		// round of six swaps which ones: a face then refreshes every twelfth call instead of every sixth.
+		const uint32_t call = faceCalls++;
+		if ((call + call / 6) & 1) {
+			// The caller adds the scenes again before every call and leaves emptying them to the function skipped here
+			if (a4)
+				static_cast<RE::BSCubeMapCamera*>(camera)->GetCubeMapRuntimeData().scenes.clear();
+			return;
+		}
+	}
 	func(camera, faces, a3, a4, a5);
 }

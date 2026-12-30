@@ -17,6 +17,11 @@ private:
 	static inline RE::TESWaterReflections* exteriorReflections = nullptr;
 	/** @brief Frame in which a reflection cubemap face last rendered. */
 	static inline uint lastCubemapFrame = UINT32_MAX;
+	/** @brief Single-face exterior calls since the cubemap was filled. */
+	static inline uint32_t faceCalls = 0;
+	/** @brief Faces still to render every frame after the cubemap was cleared; two rounds of six. */
+	static constexpr uint kFillFaces = 12;
+	static inline uint fillFaces = kFillFaces;
 
 	struct Main_RenderWaterEffects
 	{
