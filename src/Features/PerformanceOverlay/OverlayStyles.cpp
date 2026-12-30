@@ -352,7 +352,7 @@ namespace
 		if (settings.ShowPreFGFrameTimeGraph)
 			sources.push_back({ &state.frameTimeHistory, state.smoothFrameTimeMs, preYMax, false });
 		if (state.isFrameGenerationActive && settings.ShowPostFGFrameTimeGraph && !(firstOnly && !sources.empty()))
-			sources.push_back({ &state.postFGFrameTimeHistory, state.postFGSmoothFrameTimeMs, preYMax / Settings::kFrameGenerationMultiplier, true });
+			sources.push_back({ &state.postFGFrameTimeHistory, state.postFGSmoothFrameTimeMs, preYMax / state.frameGenerationMultiplier, true });
 		return sources;
 	}
 }
@@ -532,7 +532,7 @@ void PerformanceOverlay::DrawClassicStyle(const std::vector<DrawCallRow>& mainRo
 			                                         T(TKEY("classic_frametime_pre_fg"), "Pre-FG frametime");
 			ImGui::TextColored(dimColor, "%s", graphLabel);
 			// Slowest frame of the rolling window, which is what a spike on the graph reads as
-			const float worstMs = state.windowMaxFrameTimeMs / (source.postFG ? Settings::kFrameGenerationMultiplier : 1.0f);
+			const float worstMs = state.windowMaxFrameTimeMs / (source.postFG ? state.frameGenerationMultiplier : 1.0f);
 			if (worstMs > 0.0f) {
 				const std::string worst = I18n::GetSingleton()->Format(TKEY("classic_graph_worst"), { { "ms", std::format("{:.1f}", worstMs) } }, "worst {ms} ms");
 				ImGui::SameLine(x0 + width - ImGui::CalcTextSize(worst.c_str()).x, 0.0f);
@@ -613,7 +613,7 @@ void PerformanceOverlay::DrawOSDStyle()
 			};
 			DrawRow(layout, labelRaw, palette.label, rawCells, palette.unit);
 		}
-		const float fgScale = fg ? Settings::kFrameGenerationMultiplier : 1.0f;
+		const float fgScale = fg ? state.frameGenerationMultiplier : 1.0f;
 		const Cell avgCells[] = { { FormatOrDash(state.avgFps * fgScale, 0), kUnitFps, palette.value } };
 		DrawRow(layout, labelAvg, palette.label, avgCells, palette.unit);
 		const Cell lowCells[] = { { FormatOrDash(state.onePercentLowFps * fgScale, 0), kUnitFps,
@@ -671,7 +671,7 @@ void PerformanceOverlay::DrawCompactBarStyle()
 {
 	const StylePalette palette = GetPalette(PerfOverlayStyle::CompactBar);
 	const bool fg = state.isFrameGenerationActive;
-	const float fgScale = fg ? Settings::kFrameGenerationMultiplier : 1.0f;
+	const float fgScale = fg ? state.frameGenerationMultiplier : 1.0f;
 	const float spacing = ImGui::GetFontSize() * 0.3f;
 	const float groupGap = ImGui::GetFontSize() * 0.9f;
 	const float digitWidth = ImGui::CalcTextSize("0").x;  // i18n-ignore: width template
@@ -818,7 +818,7 @@ void PerformanceOverlay::DrawAnalysisStyle()
 		DrawRow(layout, labelLow, kLowColor, lowCells, palette.unit);
 
 		if (fg) {
-			const float m = Settings::kFrameGenerationMultiplier;
+			const float m = state.frameGenerationMultiplier;
 			const Cell fgCells[] = {
 				{ std::format("{:.1f}", state.postFGSmoothFps), "", rate(state.postFGSmoothFps) },
 				stat(state.avgFps * m, 1, palette.value),
@@ -884,7 +884,7 @@ void PerformanceOverlay::DrawMinimalStyle()
 {
 	const StylePalette palette = GetPalette(PerfOverlayStyle::Minimal);
 	const bool fg = state.isFrameGenerationActive;
-	const float fgScale = fg ? Settings::kFrameGenerationMultiplier : 1.0f;
+	const float fgScale = fg ? state.frameGenerationMultiplier : 1.0f;
 	const float shownFps = fg ? state.postFGSmoothFps : state.smoothFps;
 
 	float blockWidth = 0.0f;

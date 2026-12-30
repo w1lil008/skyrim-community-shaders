@@ -220,7 +220,7 @@ void PerformanceOverlay::DrawSettings()
 			ImGui::Checkbox(T(TKEY("show_post_fg_graph"), "Show Post-FG Frametime Graph"), &this->settings.ShowPostFGFrameTimeGraph);
 			if (ImGui::IsItemHovered()) {
 				if (auto _tt = Util::HoverTooltipWrapper()) {
-					ImGui::Text("%s", T(TKEY("post_fg_graph_tooltip"), "Frame Generation uses calculated timing data (2x Pre-FG)."));
+					ImGui::Text("%s", T(TKEY("post_fg_graph_tooltip_multiplier"), "Frame Generation uses calculated timing data (Pre-FG times the frame-generation multiplier)."));
 				}
 			}
 		} else if (this->settings.ShowFPS) {
@@ -2017,8 +2017,11 @@ void PerformanceOverlay::UpdateGraphValues()
 	state.smoothedMaxFrameTime = state.smoothedMaxFrameTime + Settings::kSmoothingFactor * (graphMax - state.smoothedMaxFrameTime);
 
 	if (state.isFrameGenerationActive) {
-		state.postFGFrameTimeMs = state.frameTimeMs / Settings::kFrameGenerationMultiplier;
-		state.postFGFps = state.fps * Settings::kFrameGenerationMultiplier;
+		// Dynamic DLSS-G changes the multiplier per frame; smooth it like the FPS readout
+		const float multiplier = globals::features::upscaling.GetFrameGenerationMultiplier();
+		state.frameGenerationMultiplier += Settings::kSmoothingFactor * (multiplier - state.frameGenerationMultiplier);
+		state.postFGFrameTimeMs = state.frameTimeMs / state.frameGenerationMultiplier;
+		state.postFGFps = state.fps * state.frameGenerationMultiplier;
 
 		// Update post-FG frametime history
 		if (sampleGraph)
@@ -2034,8 +2037,8 @@ void PerformanceOverlay::UpdateGraphValues()
 		state.smoothFrameTimeMs = state.frameTimeMs;
 	}
 	if (state.isFrameGenerationActive) {
-		state.postFGSmoothFrameTimeMs = state.smoothFrameTimeMs / Settings::kFrameGenerationMultiplier;
-		state.postFGSmoothFps = state.smoothFps * Settings::kFrameGenerationMultiplier;
+		state.postFGSmoothFrameTimeMs = state.smoothFrameTimeMs / state.frameGenerationMultiplier;
+		state.postFGSmoothFps = state.smoothFps * state.frameGenerationMultiplier;
 	}
 
 	// Avg and 1% low sort the whole window, so they refresh on the interval instead
