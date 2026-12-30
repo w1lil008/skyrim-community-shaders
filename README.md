@@ -21,8 +21,8 @@ Changes that make one very large Skyrim SE 1.5.97 mod list (about 3,000 mods) sm
 - **Claude (Opus, in Claude Code)** wrote most of the changes, ran the builds, installed them, drove the game for the tests, read the results and wrote this up.
 - **OpenAI Codex (GPT-6.2-Sol)** wrote the smaller terrain tile cache and the cheaper per-draw code. Claude reviewed both and fixed a bug in the first.
 - **Google Antigravity (Gemini Hydrogen)** reviewed the finished changes. It found two real faults in a test tool, both fixed.
-- **The person who owns this fork** chose the goals, decided what stayed and what was dropped, gave the go-ahead for commits, and play-tested. They spotted the frame generation bug fixed in `dlss-fg` while playing.
-- **Not done:** no experienced graphics programmer has reviewed this code line by line. Treat it that way.
+- **The person who owns this fork** chose the goals, decided what stayed and what was dropped, gave the go-ahead for commits, read through the code, read three of the crash logs by hand, and play-tested. They spotted the frame generation bug fixed in `dlss-fg` while playing.
+- **Not done:** nobody outside this fork has reviewed the code.
 
 Upstream accepts AI-assisted work only from people who can explain and defend it, so nothing here has been offered to them as it stands. The DLSS Frame Generation code is finex7070's, not ours; its Nexus page has its own AI disclosure.
 
