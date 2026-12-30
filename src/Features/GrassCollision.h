@@ -90,6 +90,9 @@ public:
 
 	eastl::vector<BoundingBoxPacked> queuedBoundingBoxes;
 	eastl::vector<float4> queuedCollisions;
+	// Main update builds the next batch separately from the render queue.
+	eastl::vector<BoundingBoxPacked> boundingBoxScratch;
+	eastl::vector<float4> collisionScratch;
 
 	/** @brief Releases the cached collision update compute shader so it can be recompiled. */
 	virtual void ClearShaderCache() override;

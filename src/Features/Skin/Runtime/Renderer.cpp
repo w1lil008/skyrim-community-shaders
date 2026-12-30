@@ -275,9 +275,9 @@ void Skin::Prepass()
 	}
 }
 
-Skin::SkinData Skin::MakeData(const SkinMaterials::Material& a_material, bool a_head) const
+Skin::SkinData Skin::MakeData(const SkinMaterials::Parameters& a_parameters, bool a_head) const
 {
-	auto p = a_material.parameters;
+	auto p = a_parameters;
 	const auto fields = ParameterTable();
 	for (size_t i = 0; i < fields.size(); ++i) {
 		const auto& field = fields[i];
@@ -299,12 +299,17 @@ Skin::SkinData Skin::MakeData(const SkinMaterials::Material& a_material, bool a_
 Skin::SkinData Skin::GetCommonBufferData()
 {
 	std::lock_guard lock(mutex);
-	return MakeData(Resolve({}, settings.DefaultProfile), false);
+	return MakeData(settings.DefaultProfile, false);
 }
 
 void Skin::RestoreSampler()
 {
 	std::lock_guard lock(mutex);
+	RestoreSamplerLocked();
+}
+
+void Skin::RestoreSamplerLocked()
+{
 	if (samplerBound) {
 		auto* sampler = savedSampler.get();
 		globals::d3d::context->PSSetSamplers(15, 1, &sampler);
@@ -316,32 +321,31 @@ void Skin::RestoreSampler()
 void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 {
 	std::lock_guard lock(mutex);
-	RestoreSampler();
+	RestoreSamplerLocked();
 	pendingViews = {};
 	texturesDirty = true;
 	if (!PerGeometryCB)
 		return;
 	PerGeometryData data{};
-	data.profile = MakeData(Resolve({}, settings.DefaultProfile), false);
-	data.profile.skinParams.w = 0;
+	const Parameters* parameters = &settings.DefaultProfile;
+	bool compatible = false;
+	bool head = false;
 	if (a_pass && a_pass->geometry && !SkinSurfaces::IsRaceMenuOverlay(a_pass->geometry, a_pass->shaderProperty)) {
 		// GetWetness walks the parent chain to find the actor; skip statics, which are never skinned.
 		if (a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned))
 			data.skinPerGeometry = GetWetness(a_pass->geometry);
 		if (SkinMaterials::IsCompatible(a_pass->shaderProperty)) {
 			auto& entry = Observe(a_pass->geometry, a_pass->shaderProperty);
-			data.profile = MakeData(Resolve({}, settings.DefaultProfile), entry.head);
-			data.profile.skinDetailParams.w = 0;
+			compatible = true;
+			head = entry.head;
 			if (entry.ready && entry.revision == revision && entry.characterRevision == characterRevision) {
-				data.profile = MakeData(entry.effective, entry.head);
+				parameters = &entry.effective.parameters;
 				for (size_t i = 0; i < entry.textures.size(); ++i) {
 					if (entry.textures[i] && (i == 2 || !entry.textures[i]->resource.reconstructNormal))
 						pendingViews[i] = entry.textures[i]->resource.view;
 				}
 				data.materialFlags = { float(bool(pendingViews[0])), float(bool(pendingViews[1])),
 					float(entry.textures[2] && entry.textures[2]->resource.reconstructNormal), float(entry.thickness) };
-				if (!pendingViews[2])
-					data.profile.skinDetailParams.w = 0;
 				if (editor.open && editor.previewWetness >= 0 &&
 					((!editor.draftKey.empty() && (entry.activeKey == editor.draftKey || entry.diffuseKey == editor.draftKey || entry.normalKey == editor.draftKey)) ||
 						(!entry.target.empty() && entry.target == editor.draftTarget.key)))
@@ -349,6 +353,11 @@ void Skin::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 			}
 		}
 	}
+	data.profile = MakeData(*parameters, head);
+	if (!compatible)
+		data.profile.skinParams.w = 0;
+	else if (!pendingViews[2])
+		data.profile.skinDetailParams.w = 0;
 	if (!perGeometryUploaded || std::memcmp(&data, &uploadedPerGeometryData, sizeof(data)) != 0) {
 		PerGeometryCB->Update(data);
 		uploadedPerGeometryData = data;

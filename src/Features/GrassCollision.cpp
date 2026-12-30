@@ -238,6 +238,7 @@ void GrassCollision::QueueCollisions()
 	// Actor query code from po3 under MIT
 	// https://github.com/powerof3/PapyrusExtenderSSE/blob/7a73b47bc87331bec4e16f5f42f2dbc98b66c3a7/include/Papyrus/Functions/Faction.h#L24C7-L46
 	if (const auto processLists = RE::ProcessLists::GetSingleton(); processLists) {
+		actorCandidates.reserve(processLists->highActorHandles.size() + 1);
 		for (auto& actorHandle : processLists->highActorHandles) {
 			addActorCandidate(actorHandle);
 		}
@@ -251,12 +252,15 @@ void GrassCollision::QueueCollisions()
 		return a.sqDistance < b.sqDistance;
 	});
 
-	eastl::vector<BoundingBoxPacked> boundingBoxData{};
+	auto& boundingBoxData = boundingBoxScratch;
+	boundingBoxData.clear();
 	boundingBoxData.reserve(MAX_BOUNDING_BOXES);
 
-	eastl::vector<float4> collisionsData{};
+	auto& collisionsData = collisionScratch;
+	collisionsData.clear();
 	collisionsData.reserve(MAX_COLLISIONS);
 
+	eastl::vector<float4> collisionShapes;
 	uint collisionIndexExtent = 0;
 
 	for (const auto& actorCandidate : actorCandidates) {
@@ -268,9 +272,9 @@ void GrassCollision::QueueCollisions()
 
 			float distance = std::sqrt(actorCandidate.sqDistance);
 
-			eastl::vector<float4> collisionShapes{};
+			collisionShapes.clear();
 
-			Util::TraverseCollision(root, [&](RE::bhkNiCollisionObject* a_object) -> RE::BSVisit::BSVisitControl {
+			auto collectShape = [&](RE::bhkNiCollisionObject* a_object) -> RE::BSVisit::BSVisitControl {
 				RE::NiPoint3 centerPos;
 				float radius;
 				if (Util::GetShapeBound(a_object, centerPos, radius)) {
@@ -288,7 +292,8 @@ void GrassCollision::QueueCollisions()
 					collisionShapes.push_back(data);
 				}
 				return RE::BSVisit::BSVisitControl::kContinue;
-			});
+			};
+			Util::TraverseCollision(root, std::ref(collectShape));
 
 			std::sort(collisionShapes.begin(), collisionShapes.end(), [](const float4& a, const float4& b) {
 				return a.w > b.w;
@@ -332,8 +337,8 @@ void GrassCollision::QueueCollisions()
 		}
 	}
 
-	queuedBoundingBoxes = std::move(boundingBoxData);
-	queuedCollisions = std::move(collisionsData);
+	queuedBoundingBoxes.swap(boundingBoxData);
+	queuedCollisions.swap(collisionsData);
 }
 
 void GrassCollision::UpdateCollisionData()

@@ -5,6 +5,7 @@
 #include <deque>
 #include <efsw/efsw.hpp>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <unordered_set>
@@ -946,9 +947,14 @@ namespace SIE
 			}
 		};
 
-		ankerl::unordered_dense::map<std::string, ActiveShaderInfo> activeShaders;
-		/// Shader key per task id, so TrackActiveShader builds each key once. The key embeds feature defines, so it is reset when they may change.
-		ankerl::unordered_dense::map<size_t, std::string> activeShaderKeys;
+		// Node addresses survive rehash. Multiple task IDs can share a shader key.
+		ankerl::unordered_dense::map<std::string, std::unique_ptr<ActiveShaderInfo>> activeShaders;
+		struct TrackedShader
+		{
+			std::string key;
+			ActiveShaderInfo* info = nullptr;
+		};
+		ankerl::unordered_dense::map<size_t, TrackedShader> activeShaderKeys;
 		mutable std::mutex activeShadersMutex;
 
 		void TrackActiveShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor);

@@ -3610,13 +3610,19 @@ namespace SIE
 		const auto taskId = ShaderCompilationTask::MakeId(shaderClass, shader.shaderType.get(), descriptor);
 		auto keyIt = activeShaderKeys.find(taskId);
 		if (keyIt == activeShaderKeys.end())
-			keyIt = activeShaderKeys.emplace(taskId, SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, true)).first;
-		const auto& key = keyIt->second;
+			keyIt = activeShaderKeys.emplace(taskId, TrackedShader{ SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, true) }).first;
+		auto& tracked = keyIt->second;
+		if (!tracked.info) {
+			auto& record = activeShaders[tracked.key];
+			if (!record)
+				record = std::make_unique<ActiveShaderInfo>();
+			tracked.info = record.get();
+		}
 
-		auto& info = activeShaders[key];
+		auto& info = *tracked.info;
 		if (info.key.empty()) {
 			// First time seeing this shader
-			info.key = key;
+			info.key = tracked.key;
 			info.shaderType = shader.shaderType.get();
 			info.shaderClass = shaderClass;
 			info.descriptor = descriptor;
@@ -3649,17 +3655,24 @@ namespace SIE
 		auto now = std::chrono::steady_clock::now();
 		auto timeout = std::chrono::seconds(1);
 
+		bool expired = false;
 		for (auto it = activeShaders.begin(); it != activeShaders.end();) {
-			auto& info = it->second;
+			auto& info = *it->second;
 			info.isActive = false;
 			info.drawCalls = 0;
 
 			// Remove shaders that haven't been used recently
 			if (now - info.lastUsed > timeout) {
+				expired = true;
 				it = activeShaders.erase(it);
 			} else {
 				++it;
 			}
+		}
+		// Drop all aliases before releasing the lock, retaining the formatted keys.
+		if (expired) {
+			for (auto& [id, tracked] : activeShaderKeys)
+				tracked.info = nullptr;
 		}
 	}
 
@@ -3670,7 +3683,7 @@ namespace SIE
 		result.reserve(activeShaders.size());
 
 		for (const auto& [key, info] : activeShaders) {
-			result.push_back(info);
+			result.push_back(*info);
 		}
 
 		return result;
