@@ -647,6 +647,14 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp,
 	if (state->frameAnnotations)
 		state->EndPerfEvent();
 
+	// Streamline returns this warning only after a successful evaluation, when the graphics memory budget is used up
+	if (evalResult == sl::Result::eWarnOutOfVRAM) {
+		static Util::OnceFlag outOfMemoryLogged;
+		if (outOfMemoryLogged.First())
+			logger::warn("[Streamline] The graphics memory budget is used up; expect stutters");
+		evalResult = sl::Result::eOk;
+	}
+
 	if (evalResult != sl::Result::eOk) {
 		static Util::OnceFlag evalErrorLogged;
 		if (evalErrorLogged.First())
