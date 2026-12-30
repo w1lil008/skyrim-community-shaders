@@ -13,6 +13,7 @@
 namespace Util
 {
 	void SetResourceName(ID3D11DeviceChild* Resource, const char* Format, ...);
+	void TrackMemory(ID3D11Resource* a_resource, const char* a_name);
 }
 
 namespace detail
@@ -85,6 +86,7 @@ public:
 	{
 		auto device = globals::d3d::device;
 		DX::ThrowIfFailed(device->CreateBuffer(&desc, nullptr, resource.put()));
+		Util::TrackMemory(resource.get(), name);
 		if (name)
 			detail::SetD3DName(resource.get(), name);
 	}
@@ -151,6 +153,7 @@ public:
 	{
 		auto device = globals::d3d::device;
 		DX::ThrowIfFailed(device->CreateBuffer(&desc, nullptr, resource.put()));
+		Util::TrackMemory(resource.get(), name);
 		if (name) {
 			name_ = name;
 			detail::SetD3DName(resource.get(), name_);
@@ -265,6 +268,7 @@ public:
 	{
 		auto device = globals::d3d::device;
 		DX::ThrowIfFailed(device->CreateBuffer(&desc, a_init, resource.put()));
+		Util::TrackMemory(resource.get(), name);
 		if (name) {
 			name_ = name;
 			detail::SetD3DName(resource.get(), name_);
@@ -354,6 +358,7 @@ public:
 	{
 		auto device = globals::d3d::device;
 		DX::ThrowIfFailed(device->CreateTexture2D(&desc, nullptr, resource.put()));
+		Util::TrackMemory(resource.get(), name);
 		if (name) {
 			name_ = name;
 			detail::SetD3DName(resource.get(), name_);
@@ -422,6 +427,7 @@ public:
 	{
 		auto device = globals::d3d::device;
 		DX::ThrowIfFailed(device->CreateTexture3D(&desc, nullptr, resource.put()));
+		Util::TrackMemory(resource.get(), name);
 		if (name) {
 			name_ = name;
 			detail::SetD3DName(resource.get(), name_);

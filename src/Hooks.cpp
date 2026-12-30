@@ -29,6 +29,7 @@
 #include "Features/ProceduralAurora.h"
 #include "Features/RealRain.h"
 #include "Features/RemoteControl/FrameRecorder.h"
+#include "Features/RemoteControl/StackSampler.h"
 #include "Features/RemoteControl/NvPerf.h"
 #include "Features/RenderDoc.h"
 #include "Features/ScreenshotFeature.h"
@@ -653,6 +654,7 @@ struct IDXGISwapChain_Present
 		globals::state->Reset();
 
 		FrameRecorder::OnPresentEnd();
+		StackSampler::OnPresentEnd();
 
 		NvPerf::OnPresentEnd();
 

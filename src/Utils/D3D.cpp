@@ -14,6 +14,7 @@
 #include <DirectXTex.h>
 #include <d3dcompiler.h>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <unordered_set>
@@ -201,6 +202,61 @@ namespace Util
 		default:
 			return 0;
 		}
+	}
+
+	namespace
+	{
+		std::mutex trackedMemoryMutex;
+
+		std::map<std::string, std::pair<uint64_t, uint32_t>>& TrackedMemoryMap()
+		{
+			// Leaked: D3D can destroy the last resources after static destruction
+			static auto* map = new std::map<std::string, std::pair<uint64_t, uint32_t>>();
+			return *map;
+		}
+
+		// Held by the resource as private data, so its last release is the resource's destruction
+		struct MemoryTag : winrt::implements<MemoryTag, ::IUnknown>
+		{
+			MemoryTag(std::string a_name, uint64_t a_bytes) :
+				name(std::move(a_name)), bytes(a_bytes)
+			{
+				const std::lock_guard lock(trackedMemoryMutex);
+				auto& entry = TrackedMemoryMap()[name];
+				entry.first += bytes;
+				++entry.second;
+			}
+
+			~MemoryTag()
+			{
+				const std::lock_guard lock(trackedMemoryMutex);
+				auto& map = TrackedMemoryMap();
+				const auto it = map.find(name);
+				it->second.first -= bytes;
+				if (--it->second.second == 0)
+					map.erase(it);
+			}
+
+			std::string name;
+			uint64_t bytes;
+		};
+
+		// {5D0C2B1E-6B0F-4B52-9E43-0A7C1D5E8F21}
+		constexpr GUID MemoryTagGuid{ 0x5d0c2b1e, 0x6b0f, 0x4b52, { 0x9e, 0x43, 0x0a, 0x7c, 0x1d, 0x5e, 0x8f, 0x21 } };
+	}
+
+	void TrackMemory(ID3D11Resource* a_resource, const char* a_name)
+	{
+		if (!a_resource)
+			return;
+		const auto tag = winrt::make<MemoryTag>(a_name ? a_name : "unnamed", ResourceBytes(a_resource));
+		a_resource->SetPrivateDataInterface(MemoryTagGuid, tag.get());
+	}
+
+	std::map<std::string, std::pair<uint64_t, uint32_t>> TrackedMemory()
+	{
+		const std::lock_guard lock(trackedMemoryMutex);
+		return TrackedMemoryMap();
 	}
 
 	// Per-frame getters would otherwise retry a failed compile every frame.

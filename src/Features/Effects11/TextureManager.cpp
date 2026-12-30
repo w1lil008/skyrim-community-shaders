@@ -5,6 +5,7 @@
 #include "EffectManager.h"
 #include "Globals.h"
 #include "State.h"
+#include "Utils/D3D.h"
 
 namespace
 {
@@ -100,6 +101,7 @@ TextureManager::Texture TextureManager::CreateTexture(uint32_t width, uint32_t h
 	texDesc.MiscFlags = 0;
 
 	DX::ThrowIfFailed(globals::d3d::device->CreateTexture2D(&texDesc, nullptr, result.texture.put()));
+	Util::TrackMemory(result.texture.get(), ("Effects11::" + debugName).c_str());
 
 	D3D11_RENDER_TARGET_VIEW_DESC rtvDesc = {};
 	rtvDesc.Format = format;

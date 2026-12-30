@@ -15,9 +15,11 @@
 
 #	include "Feature.h"
 #	include "Features/DeveloperTools.h"
+#	include "Features/ExtendedMaterials.h"
 #	include "Features/RemoteControl/DevFlags.h"
 #	include "Features/RemoteControl/FrameRecorder.h"
 #	include "Features/RemoteControl/NvPerf.h"
+#	include "Features/RemoteControl/StackSampler.h"
 #	include "Features/RenderDoc.h"
 #	include "Features/ScreenshotFeature.h"
 #	include "Features/Upscaling.h"
@@ -26,6 +28,7 @@
 #	include "CSEditor/SceneManager/SceneSettingsManager.h"
 #	include "ShaderCache.h"
 #	include "State.h"
+#	include "Utils/D3D.h"
 #	include "Utils/FileSystem.h"
 
 #	include <DevBenchAPI.h>
@@ -41,6 +44,7 @@
 #	include <mutex>
 #	include <optional>
 #	include <stdexcept>
+#	include <unordered_map>
 #	include <unordered_set>
 
 namespace
@@ -453,7 +457,33 @@ namespace
 				{ "frame_count", EnqueuedFrame() },
 			};
 		}
-		return json{ { "error", "unknown kind" }, { "kind", kind }, { "supported", json::array({ "state", "shadercache", "profiler" }) } };
+		if (kind == "memory") {
+			return RunOnMainThread([]() -> json {
+				uint64_t total = 0;
+				json resources = json::array();
+				for (const auto& [name, entry] : Util::TrackedMemory()) {
+					total += entry.first;
+					resources.push_back({ { "name", name }, { "bytes", entry.first }, { "count", entry.second } });
+				}
+				const auto& vt = globals::features::extendedMaterials.terrainVT.shown;
+				return json{
+					{ "totalBytes", total },
+					{ "resources", resources },
+					{ "terrainVT", {
+									   { "frames", vt.frames },
+									   { "baked", vt.taken },
+									   { "pending", vt.pending },
+									   { "requestedPerMip", vt.requestedPerMip },
+									   { "tilesUsed", vt.tilesUsed },
+									   { "tileCount", vt.tileCount },
+									   { "lruEvicted", vt.lruEvicted },
+									   { "allocFailed", vt.allocFailed },
+									   { "rectEvicted", vt.rectEvicted },
+								   } },
+				};
+			});
+		}
+		return json{ { "error", "unknown kind" }, { "kind", kind }, { "supported", json::array({ "state", "shadercache", "profiler", "memory" }) } };
 	}
 
 	/**
@@ -809,7 +839,33 @@ namespace
 			return FrameStatusJson(FrameRecorder::GetStatus());
 		if (action == "read")
 			return RecordingJson(*FrameRecorder::Read());
-		return json{ { "error", "unknown action (start|stop|status|read)" }, { "action", action } };
+		if (action == "stacks_start")
+			return json{ { "started", StackSampler::Start(a_args.value("thresholdMs", 25.0)) } };
+		if (action == "stacks_stop") {
+			StackSampler::Stop();
+			return json{ { "stopped", true } };
+		}
+		if (action == "stacks_read") {
+			json names = json::array();
+			std::unordered_map<std::uint64_t, std::size_t> index;
+			json frames = json::array();
+			for (const auto& frame : StackSampler::Read()) {
+				json stacks = json::array();
+				for (const auto& stack : frame.stacks) {
+					json out = json::array();
+					for (const auto address : stack) {
+						const auto [it, added] = index.try_emplace(address, names.size());
+						if (added)
+							names.push_back(StackSampler::Describe(address));
+						out.push_back(it->second);
+					}
+					stacks.push_back(std::move(out));
+				}
+				frames.push_back({ { "endSeconds", frame.endSeconds }, { "frameMs", frame.frameMs }, { "stacks", std::move(stacks) } });
+			}
+			return json{ { "names", std::move(names) }, { "frames", std::move(frames) } };
+		}
+		return json{ { "error", "unknown action (start|stop|status|read|stacks_start|stacks_stop|stacks_read)" }, { "action", action } };
 	}
 
 	/** @brief DevBench entry point of the communityshaders.frames tool. */
@@ -979,7 +1035,7 @@ namespace DevBenchBridge
 		dvb->RegisterTool("communityshaders.feature", featureDesc, &FeatureToolHandler, nullptr);
 
 		static constexpr const char* inspectDesc =
-			R"({"description":"Read non-feature Community Shaders engine state. Kind-dispatched; response is a JSON object. kind=state -> {plugin,frame_count}. kind=shadercache -> {compiling,standalonePending (on-demand compiles that compiling does not count),completedTasks,totalTasks,failedTasks,currentFailedCount,frame_count}. kind=profiler -> {frame:{ms,avgMs,p95Ms,p99Ms,samples,frameGeneration} (engine-frame wall clock; presents run ~2x when frameGeneration),totalGpuMs,totalCpuMs,frame_count,passes:[{name,gpuMs,gpuAvgMs,gpuP95Ms,gpuP99Ms,cpuMs,cpuAvgMs,gpuHistory:[...]}]}; optional filter param to match pass names.","readOnly":true,"inputSchema":{"type":"object","properties":{"kind":{"type":"string","enum":["state","shadercache","profiler"]},"filter":{"type":"string"}},"required":["kind"]}})";
+			R"({"description":"Read non-feature Community Shaders engine state. Kind-dispatched; response is a JSON object. kind=state -> {plugin,frame_count}. kind=shadercache -> {compiling,standalonePending (on-demand compiles that compiling does not count),completedTasks,totalTasks,failedTasks,currentFailedCount,frame_count}. kind=profiler -> {frame:{ms,avgMs,p95Ms,p99Ms,samples,frameGeneration} (engine-frame wall clock; presents run ~2x when frameGeneration),totalGpuMs,totalCpuMs,frame_count,passes:[{name,gpuMs,gpuAvgMs,gpuP95Ms,gpuP99Ms,cpuMs,cpuAvgMs,gpuHistory:[...]}]}; optional filter param to match pass names. kind=memory -> {totalBytes,resources:[{name,bytes,count}] (live textures and buffers CS created through its wrappers),terrainVT:{frames,baked,pending,requestedPerMip,tilesUsed,lruEvicted,allocFailed,rectEvicted} (last 2 s)}.","readOnly":true,"inputSchema":{"type":"object","properties":{"kind":{"type":"string","enum":["state","shadercache","profiler","memory"]},"filter":{"type":"string"}},"required":["kind"]}})";
 		dvb->RegisterTool("communityshaders.inspect", inspectDesc, &InspectToolHandler, nullptr);
 
 		static constexpr const char* shadercacheDesc =
@@ -1001,7 +1057,7 @@ namespace DevBenchBridge
 		});
 
 		static constexpr const char* framesDesc =
-			R"({"description":"Per-frame timings for benchmarks: Present-to-Present frame time, CPU time of the Present thread and of the whole process, frame-generation flag. Idle until started. Action-dispatched. start -> {id} or {error} while a recording is pending or running; recording begins at the next Present and ends at stop or after 16384 frames (full). stop -> {id,recording,frames,full}; takes effect at the next Present, so poll status until recording is false. status -> {id,recording,frames,full}. read -> {id,recording,frames,full,tscHz,presentThreadId,columns:{frameMs,presentThreadCpuMs,processCpuMs,frameGeneration}}: equal-length arrays, one entry per frame, ms rounded to 4 decimals.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["start","stop","status","read"]}},"required":["action"]}})";
+			R"({"description":"Per-frame timings for benchmarks: Present-to-Present frame time, CPU time of the Present thread and of the whole process, frame-generation flag. Idle until started. Action-dispatched. start -> {id} or {error} while a recording is pending or running; recording begins at the next Present and ends at stop or after 16384 frames (full). stop -> {id,recording,frames,full}; takes effect at the next Present, so poll status until recording is false. status -> {id,recording,frames,full}. read -> {id,recording,frames,full,tscHz,presentThreadId,columns:{frameMs,presentThreadCpuMs,processCpuMs,frameGeneration}}: equal-length arrays, one entry per frame, ms rounded to 4 decimals. stacks_start (thresholdMs, default 25): samples the Present thread about once a millisecond and keeps the stacks of slower frames; stacks_stop ends it; stacks_read -> {names:[module+offset],frames:[{endSeconds,frameMs,stacks:[[name index, innermost first]]}]}.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["start","stop","status","read","stacks_start","stacks_stop","stacks_read"]},"thresholdMs":{"type":"number"}},"required":["action"]}})";
 		dvb->RegisterTool("communityshaders.frames", framesDesc, &FramesToolHandler, nullptr);
 
 		static constexpr const char* settingsDesc =

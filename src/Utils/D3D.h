@@ -8,6 +8,9 @@
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <string>
+#include <utility>
 #include <winrt/base.h>
 
 class Texture2D;
@@ -108,6 +111,15 @@ namespace Util
 	 * @return Bytes, or 0 for a null resource or an unknown format.
 	 */
 	uint64_t ResourceBytes(ID3D11Resource* a_resource);
+
+	/**
+	 * @brief Adds a resource Community Shaders created to the memory report, until D3D destroys it.
+	 * @param a_name Name shown in the report; null counts as "unnamed".
+	 */
+	void TrackMemory(ID3D11Resource* a_resource, const char* a_name);
+
+	/** @brief Bytes and count of the live tracked resources, by name. Thread-safe. */
+	std::map<std::string, std::pair<uint64_t, uint32_t>> TrackedMemory();
 
 	/**
 	 * @brief Mip count for a texture of the given size, capped at a_maxMips.

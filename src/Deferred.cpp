@@ -97,6 +97,7 @@ void SetupRenderTarget(RE::RENDER_TARGET target, D3D11_TEXTURE2D_DESC texDesc, D
 	if (texDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS)
 		DX::ThrowIfFailed(device->CreateUnorderedAccessView(REX::W32::AsReal(data.texture), &uavDesc, REX::W32::AsReal(&data.UAV)));
 
+	Util::TrackMemory(REX::W32::AsReal(data.texture), name);
 	Util::SetResourceName(REX::W32::AsReal(data.texture), "%s", name);
 	Util::SetResourceName(REX::W32::AsReal(data.SRV), "%s SRV", name);
 	Util::SetResourceName(REX::W32::AsReal(data.RTV), "%s RTV", name);
