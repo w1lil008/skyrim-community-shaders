@@ -52,7 +52,9 @@ Upstream has since stopped reusing sun shadow cascades between frames ([#3675](h
 
 These instructions are the original project's, unchanged. To build this fork, clone this repository instead and check out one of the branches above.
 
-## About this fork: DLSS Frame Generation
+## DLSS Frame Generation: finex7070's notes
+
+Everything in this section is finex7070's own text about their fork, which this branch imports. The one change made here is the out-of-memory fix described above.
 
 > This is an unofficial fork of [Community Shaders](https://github.com/community-shaders/skyrim-community-shaders). `dev` mirrors the official `dev`; all changes live on [`feature/dlss-g-upscaling`](https://github.com/finex7070/skyrim-community-shaders/tree/feature/dlss-g-upscaling).
 
