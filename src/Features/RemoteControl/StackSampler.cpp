@@ -1,5 +1,8 @@
 #include "Features/RemoteControl/StackSampler.h"
 
+#include <Psapi.h>
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <format>
@@ -23,12 +26,23 @@ namespace StackSampler
 			std::uint64_t address[kMaxDepth]{};
 		};
 
+		/// The unwind table of one loaded module
+		struct ModuleTable
+		{
+			std::uint64_t base = 0;
+			std::uint64_t end = 0;
+			const RUNTIME_FUNCTION* functions = nullptr;
+			std::uint32_t count = 0;
+		};
+
 		struct Sampler
 		{
+			std::mutex control;  // one Start or Stop at a time
 			std::mutex mutex;  // everything below but the atomics
 			std::vector<Stack> current;
 			std::uint32_t currentCount = 0;
 			std::vector<SlowFrame> slow;
+			std::vector<ModuleTable> modules;  // sorted by base, taken at Start
 			Clock::time_point start;
 			Clock::time_point frameStart;
 			double thresholdMs = 0.0;
@@ -43,19 +57,54 @@ namespace StackSampler
 			return *sampler;
 		}
 
-		// No allocation or C++ objects: the suspended thread may hold the heap lock
-		std::uint32_t Unwind(CONTEXT& a_context, std::uint64_t* a_out)
+		std::vector<ModuleTable> SnapshotModules()
+		{
+			std::vector<HMODULE> handles(1024);
+			DWORD bytes = 0;
+			if (!EnumProcessModules(GetCurrentProcess(), handles.data(), static_cast<DWORD>(handles.size() * sizeof(HMODULE)), &bytes))
+				return {};
+			handles.resize(std::min<std::size_t>(handles.size(), bytes / sizeof(HMODULE)));
+
+			std::vector<ModuleTable> modules;
+			for (const auto handle : handles) {
+				const auto base = reinterpret_cast<std::uint64_t>(handle);
+				const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+				const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+				const auto& directory = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+				modules.push_back({ base, base + nt->OptionalHeader.SizeOfImage, reinterpret_cast<const RUNTIME_FUNCTION*>(base + directory.VirtualAddress),
+					directory.VirtualAddress ? static_cast<std::uint32_t>(directory.Size / sizeof(RUNTIME_FUNCTION)) : 0 });
+			}
+			std::ranges::sort(modules, {}, &ModuleTable::base);
+			return modules;
+		}
+
+		// RtlLookupFunctionEntry takes a lock the suspended thread may hold, so the tables are searched here instead
+		const RUNTIME_FUNCTION* FindFunction(const ModuleTable* a_modules, std::size_t a_count, std::uint64_t a_address, std::uint64_t& a_base)
+		{
+			const auto* module = std::upper_bound(a_modules, a_modules + a_count, a_address, [](std::uint64_t a_value, const ModuleTable& a_module) { return a_value < a_module.base; });
+			if (module == a_modules || a_address >= (--module)->end)
+				return nullptr;
+			const auto offset = static_cast<DWORD>(a_address - module->base);
+			const auto* function = std::upper_bound(module->functions, module->functions + module->count, offset, [](DWORD a_value, const RUNTIME_FUNCTION& a_function) { return a_value < a_function.BeginAddress; });
+			if (function == module->functions || offset >= (--function)->EndAddress)
+				return nullptr;
+			a_base = module->base;
+			return function;
+		}
+
+		// No allocation, locks or C++ objects: the suspended thread may hold the heap or loader lock
+		std::uint32_t Unwind(CONTEXT& a_context, std::uint64_t* a_out, const ModuleTable* a_modules, std::size_t a_moduleCount)
 		{
 			std::uint32_t depth = 0;
 			__try {
 				while (depth < kMaxDepth && a_context.Rip) {
 					a_out[depth++] = a_context.Rip;
-					DWORD64 base = 0;
-					auto* function = RtlLookupFunctionEntry(a_context.Rip, &base, nullptr);
+					std::uint64_t base = 0;
+					const auto* function = FindFunction(a_modules, a_moduleCount, a_context.Rip, base);
 					if (function) {
 						void* handlerData = nullptr;
 						DWORD64 frame = 0;
-						RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, a_context.Rip, function, &a_context, &handlerData, &frame, nullptr);
+						RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, a_context.Rip, const_cast<RUNTIME_FUNCTION*>(function), &a_context, &handlerData, &frame, nullptr);
 					} else {
 						a_context.Rip = *reinterpret_cast<DWORD64*>(a_context.Rsp);
 						a_context.Rsp += 8;
@@ -76,7 +125,7 @@ namespace StackSampler
 				return;
 			CONTEXT context{};
 			context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-			stack.depth = GetThreadContext(a_sampler.thread, &context) ? Unwind(context, stack.address) : 0;
+			stack.depth = GetThreadContext(a_sampler.thread, &context) ? Unwind(context, stack.address, a_sampler.modules.data(), a_sampler.modules.size()) : 0;
 			ResumeThread(a_sampler.thread);
 			if (stack.depth)
 				++a_sampler.currentCount;
@@ -86,6 +135,7 @@ namespace StackSampler
 	bool Start(double a_thresholdMs)
 	{
 		auto& sampler = Get();
+		const std::scoped_lock control(sampler.control);
 		if (sampler.running.exchange(true))
 			return false;
 		if (sampler.worker.joinable())
@@ -95,6 +145,7 @@ namespace StackSampler
 			sampler.current.assign(kMaxSamplesPerFrame, Stack{});
 			sampler.currentCount = 0;
 			sampler.slow.clear();
+			sampler.modules = SnapshotModules();
 			sampler.thresholdMs = a_thresholdMs;
 			sampler.start = sampler.frameStart = Clock::now();
 		}
@@ -111,6 +162,7 @@ namespace StackSampler
 	void Stop()
 	{
 		auto& sampler = Get();
+		const std::scoped_lock control(sampler.control);
 		if (!sampler.running)
 			return;
 		sampler.worker.request_stop();
